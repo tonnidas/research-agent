@@ -1,0 +1,763 @@
+# Research Agent: Agentic GraphRAG over a Paper Corpus
+
+Status: draft v1. Working name: `research_agent`.
+
+## 1. Overview
+
+`research_agent` is a command-line tool that turns a folder of research papers
+into a knowledge graph plus a vector index, then answers questions that span
+many papers. Every answer cites the exact passages it used and shows the graph
+path behind it. When the corpus does not support an answer, the tool says so
+instead of guessing.
+
+The project has two goals of equal weight:
+
+- **Product:** a working, reproducible CLI research assistant that runs on a
+  laptop.
+- **Evidence:** a benchmark and evaluation report that measures when graph
+  retrieval helps, when it does not, and by how much.
+
+### Why not plain RAG
+
+Plain vector RAG retrieves chunks that look similar to the question. That
+works for single-passage questions and breaks for questions that need
+relationships across documents, for example:
+
+- Which methods address false negatives in graph contrastive learning?
+- Which datasets were those methods evaluated on?
+- Which researchers worked on both graph attention and contrastive learning?
+- How do two methods differ in how they treat graph topology?
+
+These need entities, typed relationships, multi-hop traversal, and evidence
+from several papers. That is what this tool adds.
+
+### Goals
+
+- Build a knowledge graph from PDFs with provenance on every edge.
+- Answer questions with vector, graph, hybrid, or agent-selected retrieval.
+- Cite every claim, or refuse.
+- Swap LLM and embedding providers (local Ollama, Anthropic, OpenAI) through
+  config, with no code changes.
+- Measure retrieval and answer quality per strategy and question type, with a
+  script that regenerates the report.
+
+### Non-goals (v1)
+
+- User accounts, multi-user hosting, or network-exposed services. The
+  FastAPI service and web UIs added in M13 are local, single-user, and bound
+  to `127.0.0.1`.
+- Cloud deployment.
+- Corpora outside graph machine learning.
+- Rule-based extraction or multi-LLM comparison (stretch goals after v1).
+- Microsoft GraphRAG as a second baseline.
+
+## 2. Usage
+
+### Work directory
+
+The user creates a work directory and fills `corpus/` with PDFs. Every command
+runs from inside the work directory. All state lives in `.research_agent/`.
+
+```text
+my_research/
+├── corpus/                  # user-provided PDFs
+│   ├── 2010.13902.pdf
+│   ├── ...
+│   └── papers.txt           # optional: extra arXiv IDs to download
+└── .research_agent/         # created by init
+    ├── config.yaml          # models, chunking, schema, Neo4j connection
+    ├── manifest.json        # per-file hash and completed pipeline stages
+    ├── cache/
+    │   ├── parsed/          # extracted text per paper
+    │   ├── chunks/          # chunk JSON per paper
+    │   ├── metadata/        # OpenAlex responses per paper
+    │   └── extraction/      # raw LLM extraction output per chunk
+    ├── neo4j/               # Neo4j data volume (graph and vector index)
+    ├── sessions/            # saved chat transcripts
+    ├── eval/
+    │   ├── questions.jsonl  # benchmark questions
+    │   ├── gold_edges.jsonl # hand-labeled extraction gold set
+    │   └── runs/            # one folder per eval run
+    └── logs/
+```
+
+### Commands
+
+All commands are `python research_agent.py <command>`.
+
+- **`init`**: create `.research_agent/` with a default `config.yaml`, then run
+  the full build pipeline (section 5). Idempotent: unchanged files are skipped
+  by content hash, and an interrupted run resumes at the last completed stage.
+  - `--rebuild`: drop all state and rebuild from scratch.
+  - `--stage <name>`: rerun one stage for all papers (for example `extract`
+    after a prompt change). Downstream stages are marked stale.
+  - `--limit N`: process only the first N papers (for fast iteration).
+- **`sync`**: apply corpus changes since the last run. New files are built,
+  changed files are rebuilt, removed files are deleted from the graph and the
+  index.
+- **`status`**: print paper count, chunk count, entity and relationship counts
+  by type, models in use, and files that failed or are stale.
+- **`doctor`**: check Neo4j connectivity, Ollama reachability, required API
+  keys, installed models, and that the embedding model and dimension match the
+  existing index. Print a fix for each failure.
+- **`chat`**: start an interactive session (section 2.3).
+- **`ask "<question>"`**: answer one question and exit.
+  - `--strategy vector|graph|hybrid|auto` (default `auto`).
+  - `--json`: print the full structured result (answer, citations, trace).
+  - `--trace`: print the retrieval trace after the answer.
+- **`explore "<entity>"`**: print an entity, its aliases, its neighbors grouped
+  by relationship type, and the evidence passage for each edge.
+  - `--hops N` (default 1).
+  - `--html <file>`: write an interactive graph view to open in a browser.
+- **`eval`**: run the benchmark and write a report (section 9).
+  - `--strategies vector,graph,hybrid,auto,lightrag`.
+  - `--questions <file>` (default `eval/questions.jsonl`).
+  - `--sample N`: run a random subset for quick checks.
+- **`export`**: write the graph to CSV or GraphML (`--format csv|graphml`).
+- **`serve`**: start the local FastAPI service on the current work
+  directory (section 2.4).
+  - `--port N` (default 8000). Binds to `127.0.0.1` only.
+- **`ui`**: start a local web interface that talks to the `serve` API
+  (section 2.4).
+  - `--app streamlit|gradio` (default `streamlit`).
+  - `--port N`.
+  - `--api-url` (default `http://127.0.0.1:8000`).
+
+### Chat session
+
+- Multi-turn: follow-up questions are rewritten using the conversation before
+  retrieval. "What datasets did they use?" becomes a standalone question that
+  names the methods from the previous answer.
+- Each answer ends with numbered citations: paper title, page, and passage.
+- Slash commands:
+  - `/strategy <name>`: switch retrieval strategy for the next questions.
+  - `/why`: show the last trace (question type, plan, tools called, Cypher,
+    matched entities, retrieved chunks, evidence check result).
+  - `/sources`: print the full text of every cited passage.
+  - `/graph [file]`: export the subgraph used by the last answer to HTML.
+  - `/new`: start a fresh session.
+  - `/save`: save the transcript to `sessions/`.
+  - `/exit`: quit (the session is saved automatically).
+
+### Web API and UI
+
+A small FastAPI service wraps the same Python functions the CLI uses
+(pipeline, retrieval, agent, explore, eval). Both web front ends call this
+API over HTTP and hold no logic of their own.
+
+```text
+Streamlit app --+
+                +--HTTP--> FastAPI service --> core package --> Neo4j, models
+Gradio demo ----+          (127.0.0.1:8000)
+```
+
+API endpoints (JSON, documented by FastAPI's built-in OpenAPI page):
+
+- `GET /health`: Neo4j, Ollama, and model checks (same as `doctor`).
+- `GET /status`: corpus and graph counts, stale or failed files.
+- `POST /documents`: upload a PDF into `corpus/`.
+- `POST /sync`: run the build pipeline for new or changed files and return a
+  job ID. `GET /jobs/{id}` returns progress per stage.
+- `POST /ask`: body `{question, strategy, history}`, returns answer,
+  citations, graph path, and trace.
+- `GET /entities/search?q=`: entity lookup by name or alias.
+- `GET /entities/{id}/neighborhood?hops=`: nodes, edges, and evidence chunk
+  IDs.
+- `GET /chunks/{id}`: chunk text, paper, and pages (for citations).
+- `GET /eval/runs` and `GET /eval/runs/{id}`: report tables and per-question
+  results.
+
+Request and response bodies are Pydantic models shared with the CLI's
+`--json` output, so all three interfaces return the same structure.
+
+Front ends:
+
+- **Streamlit app (main UI):** a multi-page app.
+  - **Library:** upload PDFs, run sync with a progress view, and see the
+    status table per paper.
+  - **Ask:** question box, strategy selector, answer with clickable
+    citations, the trace, and the subgraph used, rendered inline with
+    pyvis.
+  - **Explore:** search an entity, see its neighborhood graph, click an edge
+    to read its evidence passage.
+  - **Evaluation:** pick a run and show the strategy and per-type tables.
+- **Gradio app (demo UI):** a single chat page with a strategy dropdown,
+  cited answers, and a collapsible trace, used for the demo recording.
+
+Network exposure:
+
+- FastAPI, Streamlit, and Gradio all bind to `127.0.0.1` by default. The
+  config has no option for a wider bind, and Gradio public share links stay
+  off.
+- The API has no authentication because it only accepts local connections.
+  To reach it from another machine, use an SSH local port forward rather
+  than a wider bind.
+- Neo4j's ports in `docker-compose.yml` are published to `127.0.0.1` only,
+  and its password comes from a `.env` file through
+  `${NEO4J_PASSWORD:?set in .env}`. Authentication is never disabled.
+
+### Example
+
+```text
+$ python research_agent.py ask "Which methods address false negatives in graph contrastive learning, and which datasets were they evaluated on?" --trace
+
+Three methods in the corpus target false negatives: ProGCL [1], ... [2].
+ProGCL was evaluated on Cora, CiteSeer, and PubMed [1]; ...
+
+[1] ProGCL: Rethinking Hard Negative Mining in Graph Contrastive Learning, p.2
+    "...existing GCL methods suffer from false negatives, where..."
+[2] ...
+
+Trace
+  type:      aggregation + multi-hop
+  entities:  False Negative Problem (Problem)
+  cypher:    MATCH (pr:Problem {id:$p})<-[:ADDRESSES]-(m:Method)
+             <-[:PROPOSES]-(pa:Paper)-[:EVALUATED_ON]->(d:Dataset) ...
+  vector:    top-8 chunks for "false negatives contrastive"
+  fusion:    RRF over 14 candidates -> 6 chunks
+  evidence:  5/5 claims cited
+```
+
+The method names above are illustrative; real output depends on the corpus.
+
+## 3. Architecture
+
+```text
+corpus/*.pdf
+  --> [Parse: PyMuPDF, section detection]
+  --> [Chunk: section-aware, token-bounded]
+  --> [Embed: embedding model]                    --> Neo4j vector index
+  --> [Metadata: OpenAlex lookup]                 --> Paper/Researcher/Institution
+  --> [Extract: schema-constrained LLM extraction]
+  --> [Resolve: entity resolution]                --> Method/Dataset/Problem/Concept
+                                                      + provenance edges to Chunk
+
+question
+  --> [Rewrite with chat history]
+  --> [LangGraph agent: classify -> plan -> retrieve -> check evidence]
+        tools: vector_search, graph_query, get_evidence
+  --> [Fusion: reciprocal rank fusion]
+  --> [Answer with citations | Refuse]
+  --> trace (saved with the answer)
+```
+
+### Package layout
+
+```text
+research_agent/
+├── research_agent.py        # entry point, calls research_agent.cli:app
+├── docker-compose.yml       # Neo4j
+├── environment.yml          # conda env research_agent (Python 3.11)
+├── pyproject.toml           # package metadata and dependencies
+├── README.md
+├── spec.md
+├── src/research_agent/
+│   ├── cli.py               # Typer commands
+│   ├── config.py            # config.yaml schema (Pydantic) and loading
+│   ├── workspace.py         # work dir discovery, manifest, stage tracking
+│   ├── models.py            # LLM and embedding factory (section 8)
+│   ├── db.py                # Neo4j driver, schema setup, constraints, indexes
+│   ├── pipeline/
+│   │   ├── parse.py
+│   │   ├── chunk.py
+│   │   ├── embed.py
+│   │   ├── metadata.py      # OpenAlex client
+│   │   ├── extract.py
+│   │   └── resolve.py
+│   ├── retrieval/
+│   │   ├── vector.py
+│   │   ├── graph.py         # Cypher templates and Text2Cypher
+│   │   ├── hybrid.py        # RRF fusion
+│   │   └── evidence.py      # chunk lookup, citation formatting
+│   ├── agent/
+│   │   ├── state.py
+│   │   ├── nodes.py
+│   │   └── graph.py         # LangGraph workflow
+│   ├── chat.py              # REPL, history rewriting, slash commands
+│   ├── explore.py           # terminal and HTML graph views
+│   ├── api/
+│   │   ├── app.py           # FastAPI routes
+│   │   ├── schemas.py       # Pydantic request/response models
+│   │   └── jobs.py          # background sync jobs and progress
+│   ├── ui/
+│   │   ├── client.py        # HTTP client for the API
+│   │   ├── streamlit_app.py # multi-page app: Library, Ask, Explore, Evaluation
+│   │   └── gradio_app.py    # single-page chat demo
+│   └── eval/
+│       ├── dataset.py
+│       ├── metrics.py
+│       ├── judge.py         # LLM-as-judge prompts and scoring
+│       ├── baselines.py     # LightRAG adapter
+│       └── report.py
+└── tests/
+    ├── fixtures/            # 3 small PDFs, expected chunks, expected edges
+    └── ...
+```
+
+## 4. Data Model
+
+### Nodes
+
+- **Paper**: `id` (arXiv ID, or `sha256:<first 12 hex>` of the file), `title`,
+  `year`, `venue`, `doi`, `openalex_id`, `file`, `file_hash`.
+- **Researcher**: `id` (OpenAlex author ID), `name`, `orcid`.
+- **Institution**: `id` (OpenAlex institution ID), `name`, `country`.
+- **Method**: `id`, `name`, `aliases`, `description`.
+- **Dataset**: `id`, `name`, `aliases`, `domain`.
+- **Problem**: `id`, `name`, `aliases`, `description` (for example "false
+  negatives", "over-smoothing").
+- **Concept**: `id`, `name`, `aliases` (for example "graph topology",
+  "message passing").
+- **Chunk**: `id` (`<paper_id>:<section_idx>:<chunk_idx>`), `text`, `section`,
+  `page_start`, `page_end`, `token_count`, `embedding`.
+
+Entity IDs for Method, Dataset, Problem, and Concept are the slug of the
+canonical name (`graph-attention-network`). Entity resolution decides the
+canonical name.
+
+### Relationships
+
+From metadata (deterministic, also serves as gold labels):
+
+- `(Researcher)-[:AUTHORED]->(Paper)`
+- `(Researcher)-[:AFFILIATED_WITH]->(Institution)`
+- `(Paper)-[:CITES]->(Paper)` (only when both papers are in the corpus)
+
+From LLM extraction:
+
+- `(Paper)-[:PROPOSES]->(Method)`
+- `(Paper)-[:EVALUATED_ON]->(Dataset)`
+- `(Method)-[:ADDRESSES]->(Problem)`
+- `(Method)-[:EXTENDS]->(Method)`
+- `(Paper)-[:COMPARES_WITH]->(Method)` (baselines used in experiments)
+- `(Method)-[:USES]->(Concept)`
+
+Structural:
+
+- `(Chunk)-[:PART_OF]->(Paper)`
+- `(Chunk)-[:NEXT]->(Chunk)`
+- `(Entity)-[:MENTIONED_IN]->(Chunk)` for every extracted entity
+
+### Provenance
+
+Every extracted relationship carries:
+
+- `source_chunk_ids`: list of chunk IDs whose text supports the edge.
+- `confidence`: extractor score in `[0, 1]`.
+- `extractor`: model name and prompt version, for example
+  `ollama/qwen3:8b@extract-v2`.
+
+An edge with no `source_chunk_ids` is never written. This rule is what makes
+graph answers citable.
+
+### Indexes and constraints
+
+- Uniqueness constraint on `id` for every node label.
+- Vector index `chunk_embedding` on `Chunk.embedding`, cosine similarity,
+  dimension taken from the embedding model (768 for `nomic-embed-text`).
+- Full-text index on `name` and `aliases` for all entity labels, used for
+  entity linking at query time.
+
+## 5. Build Pipeline
+
+Stages run in order per paper. `manifest.json` records, per file, the content
+hash and the last completed stage, with the config values that stage depended
+on (for example the embedding model). A stage reruns when its inputs or its
+config change.
+
+```text
+parse -> chunk -> embed -> metadata -> extract -> resolve -> index
+```
+
+- **parse**: PyMuPDF text with page numbers. Detect section headings
+  (Abstract, Introduction, Method, Experiments, Related Work, References) with
+  font-size and numbering heuristics. Drop the reference list from chunking
+  but keep it for `CITES` matching.
+- **chunk**: split within sections, never across them. Target 400 tokens,
+  overlap 50, configurable. Keep page range per chunk.
+- **embed**: batch-embed chunks with the configured model. Store vectors on
+  `Chunk` nodes.
+- **metadata**: query OpenAlex by arXiv ID, DOI, or title. Write Paper,
+  Researcher, Institution, `AUTHORED`, `AFFILIATED_WITH`, `CITES`. Cache
+  responses.
+- **extract**: run schema-constrained extraction on chunks from the Abstract,
+  Method, and Experiments sections (configurable). The prompt includes the
+  allowed node and relationship types and asks for JSON that a Pydantic model
+  validates. Invalid output is retried once, then logged and skipped. Raw
+  output is cached so resolution can rerun without new LLM calls.
+- **resolve**: merge entity mentions into canonical entities (section 5.1).
+- **index**: write resolved entities and edges with provenance, then create or
+  refresh indexes.
+
+### Entity resolution
+
+Graph traversal fails if one concept is split across several nodes, so
+resolution is its own stage with its own metric.
+
+1. Normalize: lowercase, strip punctuation, expand known abbreviations from
+   the paper text ("graph contrastive learning (GCL)").
+2. Block: group candidates by entity type and by embedding similarity of
+   `name + description` above a threshold.
+3. Decide: exact or alias match merges directly. Borderline pairs go to the
+   LLM with both descriptions and their source passages for a merge or keep
+   decision.
+4. Record: the canonical node keeps all surface forms in `aliases`.
+
+Resolution can be turned off in config, which is one of the experiments.
+
+## 6. Retrieval
+
+All strategies return the same structure: a ranked list of chunks with scores,
+plus the entities and graph paths that led to them. The answer step only ever
+sees chunks, so citations always point to real text.
+
+- **vector**: embed the question, top-k chunks from the vector index
+  (default k = 8).
+- **graph**:
+  1. Link entities in the question with the full-text index plus an LLM
+     check.
+  2. Run Cypher. First try a library of parameterized templates (one-hop
+     lookup, two-hop paths, aggregation by type). Fall back to Text2Cypher
+     with the schema in the prompt. Generated Cypher is read-only and runs
+     with a row limit and timeout.
+  3. Collect `source_chunk_ids` from every matched edge and return those
+     chunks.
+- **hybrid**: run vector and graph, merge with reciprocal rank fusion
+  (`score = sum(1 / (60 + rank))`), keep the top k.
+- **auto**: the agent chooses (section 7).
+
+### Answer and citation rules
+
+- The answer prompt receives numbered chunks and must cite chunk numbers for
+  every factual sentence.
+- A post-check parses the answer into claims and verifies each claim has at
+  least one citation that points to a provided chunk. Uncited claims trigger
+  one regeneration, then are removed.
+- If retrieval returns nothing relevant, or the evidence check fails twice,
+  the tool refuses: it states that the corpus does not support an answer and
+  lists the closest entities or passages it found.
+
+## 7. Agent
+
+The agent is a LangGraph state machine.
+
+```text
+rewrite -> classify -> plan -> retrieve -> check_evidence --ok--> answer
+                         ^                      |
+                         +----- replan (max 2) -+--fail--> refuse
+```
+
+- **State**: question, rewritten question, chat history, question type,
+  linked entities, plan, retrieved chunks, graph paths, evidence verdict,
+  answer, trace.
+- **classify**: one of `lookup`, `multi_hop`, `aggregation`, `comparison`,
+  `open` (summary-style).
+- **plan**: choose tools and their order. Default policy, which the LLM can
+  override with a stated reason:
+  - `lookup` and `open`: vector first.
+  - `multi_hop` and `aggregation`: graph first, vector for supporting text.
+  - `comparison`: graph for both entities, vector for each.
+- **tools**: `vector_search(query, k)`, `graph_query(template | cypher,
+  params)`, `get_evidence(edge_or_entity_ids)`, `link_entities(text)`.
+- **check_evidence**: an LLM judge decides whether the chunks are enough to
+  answer. If not, it names what is missing and the agent replans, at most two
+  times.
+- **trace**: every step, tool call, Cypher query, and token count is
+  recorded and shown by `--trace` and `/why`.
+
+## 8. Model Layer
+
+One config section per role. `models.py` builds a LangChain chat model for the
+agent and answer roles (via `init_chat_model`), and the matching
+`neo4j-graphrag` LLM class where the library needs one.
+
+```yaml
+models:
+  answer:     { provider: ollama,    model: qwen3:8b }
+  agent:      { provider: ollama,    model: qwen3:8b }
+  extractor:  { provider: ollama,    model: qwen3:8b }
+  judge:      { provider: anthropic, model: <model-id> }
+  embeddings: { provider: ollama,    model: nomic-embed-text }
+
+ollama:    { base_url: http://localhost:11434 }
+anthropic: { api_key_env: ANTHROPIC_API_KEY }
+openai:    { api_key_env: OPENAI_API_KEY }
+```
+
+- Supported providers in v1: `ollama`, `anthropic`, `openai`.
+- API keys come from environment variables only, never from the config file.
+- Cloud subscriptions such as ChatGPT, Codex CLI, or Claude Code are not APIs
+  this tool can call. Hosted providers need API keys.
+- Changing the embedding model requires re-embedding the corpus. `doctor`
+  and `init` detect the mismatch and refuse to mix vectors.
+- Every answer and eval run records the model IDs used.
+
+## 9. Evaluation
+
+### Corpus
+
+- About 100 graph-ML papers (graph contrastive learning, GNNs, graph
+  attention, graph embedding), seeded from the author's own papers and the
+  papers they cite.
+- Development starts with 5 papers, then 30, then 100.
+
+### Benchmark questions
+
+`eval/questions.jsonl`, one question per line:
+
+```json
+{"id": "q017", "type": "aggregation", "question": "Which datasets were used to evaluate methods that address false negatives?", "answer": "Cora, CiteSeer, PubMed, ...", "gold_chunks": ["2110.02027:3:2", "..."], "gold_path": ["Problem:false-negatives", "ADDRESSES", "Method:progcl", "PROPOSES", "Paper:2110.02027", "EVALUATED_ON", "Dataset:cora"], "answerable": true}
+```
+
+- Target 80 hand-checked questions, about 16 per type: `lookup`,
+  `multi_hop`, `aggregation`, `comparison`, `unanswerable`.
+- Questions are written against the corpus, then checked by hand against the
+  source papers.
+
+### Extraction gold set
+
+- Authorship and affiliation edges come from OpenAlex, so they are gold for
+  free.
+- `PROPOSES`, `EVALUATED_ON`, `ADDRESSES`, and `COMPARES_WITH` are labeled by
+  hand for 20 papers in `eval/gold_edges.jsonl`.
+
+### Metrics
+
+- **Recall@5**: share of `gold_chunks` found in the top 5 retrieved chunks,
+  averaged over answerable questions.
+- **MRR**: mean of `1 / rank` of the first gold chunk retrieved (0 if none).
+- **Correctness**: judge score against the reference answer, 0, 0.5, or 1.
+- **Faithfulness**: share of answer claims supported by the chunks provided
+  to the answer step.
+- **Citation accuracy**: share of citations whose chunk supports the claim it
+  is attached to.
+- **Correct refusal rate**: share of unanswerable questions refused.
+- **False refusal rate**: share of answerable questions refused.
+- **Latency**: p50 and p95 seconds per question.
+- **Tokens**: input and output tokens per question.
+- **Extraction**: precision, recall, and F1 per relationship type against the
+  gold set.
+- **Entity resolution**: duplicate rate (share of gold entities split across
+  more than one node).
+
+### Judge reliability
+
+The judge uses a different model from the answer model where possible. For
+each eval run, 20 judgments are sampled and checked by hand, and the agreement
+rate is reported with the results.
+
+### Experiments
+
+- **Retrieval strategy**: vector vs. graph vs. hybrid vs. auto vs. LightRAG,
+  all metrics, reported per question type. LightRAG does not expose chunk IDs
+  in the same form, so it is scored on answer-level metrics only.
+- **Hop depth**: one-hop vs. multi-hop graph retrieval on `multi_hop`
+  questions.
+- **Entity resolution**: off vs. on, measured by duplicate rate and
+  multi-hop Recall@5.
+- **Refusal**: correct and false refusal rates for every strategy.
+- **Cost**: latency and tokens for every strategy.
+
+### Report
+
+`eval` writes `eval/runs/<timestamp>/` with:
+
+- `results.jsonl`: every question, strategy, answer, citations, trace, and
+  scores.
+- `report.md`: config and model IDs, a table of strategy against metric, the
+  same table per question type, extraction scores, judge agreement, and the
+  10 largest failures with traces.
+
+The report includes the cases where vector retrieval wins. Rerunning `eval`
+with the same config, corpus, and question file regenerates the same tables
+(LLM sampling uses temperature 0).
+
+## 10. Tech Stack
+
+- Python 3.11 in the conda environment `research_agent`. Dependencies are
+  declared in `pyproject.toml` and installed with `pip install -e ".[dev]"`.
+- CLI: Typer, with Rich for terminal output.
+- Graph and vector store: Neo4j 5 in Docker, with the built-in vector index.
+- Graph RAG library: `neo4j-graphrag` (schema-guided KG builder, retrievers).
+- Agent: LangGraph, LangChain chat models.
+- PDF parsing: PyMuPDF.
+- Metadata: OpenAlex REST API.
+- Default local models: `qwen3:8b` (LLM), `nomic-embed-text` (embeddings),
+  served by Ollama.
+- Baseline: LightRAG.
+- HTML graph views: pyvis.
+- Web API: FastAPI with Uvicorn.
+- Web UIs: Streamlit (main app), Gradio (chat demo).
+- Tests: pytest.
+
+## 11. Setup (README Outline)
+
+1. Install Docker Desktop and Ollama.
+2. `ollama pull qwen3:8b` and `ollama pull nomic-embed-text`.
+3. `conda env create -f environment.yml` (first time) or
+   `conda activate research_agent && pip install -e ".[dev]"`.
+4. Create a work directory with `corpus/` and add PDFs.
+5. Start Neo4j: `docker compose up -d` with `NEO4J_DATA` pointing at the work
+   directory's `.research_agent/neo4j/`.
+6. Start Ollama (`ollama serve`, or the desktop app).
+7. Export API keys for any hosted provider in `config.yaml`.
+8. `python research_agent.py doctor`, then `python research_agent.py init`.
+9. Optional web UI: in one terminal `python research_agent.py serve`, in a
+   second `python research_agent.py ui` (Streamlit) or
+   `python research_agent.py ui --app gradio`.
+
+## 12. Testing
+
+- Unit tests for chunking, manifest stage tracking, RRF fusion, citation
+  parsing, metric functions, and Cypher template rendering.
+- Pipeline test on 3 fixture PDFs with a fake LLM that returns recorded
+  extraction output, so tests run offline and fast.
+- Integration test (marked, needs Neo4j): build the fixture corpus, run one
+  question per strategy, assert that every citation points to a real chunk.
+
+## 13. Risks
+
+- **Local extraction is slow and noisy**: restrict extraction to key
+  sections, cache raw output, start with 5 papers, and allow a hosted
+  extractor through config.
+- **Entity fragmentation breaks multi-hop**: resolution is a separate stage
+  with its own metric and experiment.
+- **Text2Cypher produces bad queries**: templates first, read-only execution,
+  row limits, timeouts, and the failure is visible in the trace.
+- **Judge bias**: separate judge model and a hand-checked agreement sample.
+- **PDF section detection fails on some layouts**: fall back to page-based
+  chunks and log the paper in `status`.
+- **Scope creep**: the non-goals list is binding for v1.
+
+## 14. Milestones
+
+Each milestone ends with something that runs and one result worth writing
+down. Notes go in `notes/MXX.md`: what was built, what was learned, and what
+surprised you.
+
+### M0: Skeleton and Environment
+
+- **Build:** repo layout, `environment.yml` and `pyproject.toml` for the
+  `research_agent` conda env (Python 3.11), Typer CLI with stub commands,
+  `config.yaml` loading and validation, `docker-compose.yml` for Neo4j,
+  `doctor`.
+- **Done when:** `doctor` reports Neo4j, Ollama, and both models as OK.
+- **Learn:** Neo4j basics in the browser console, the Ollama HTTP API, Typer.
+
+### M1: Parse and Chunk
+
+- **Build:** `init` runs `parse` and `chunk` on PDFs in `corpus/`, writes the
+  cache and `manifest.json`, resumes after interruption. `status` shows
+  counts.
+- **Done when:** 5 papers produce section-labeled chunks with page ranges,
+  and rerunning `init` skips them.
+- **Learn:** how messy PDF text is, and how section boundaries change chunk
+  quality.
+
+### M2: Vector RAG Baseline
+
+- **Build:** `models.py` factory, `embed` stage, Neo4j vector index,
+  `ask --strategy vector` with numbered citations.
+- **Done when:** a question about one of the 5 papers returns a cited answer
+  whose citations point to real chunks.
+- **Learn:** embeddings, vector indexes, grounding prompts.
+
+### M3: Evaluation Harness First
+
+- **Build:** question file format, `eval` with Recall@5, MRR, correctness,
+  faithfulness, citation accuracy, latency, and `report.md`. Write 20
+  questions for the 5-paper corpus.
+- **Done when:** `eval --strategies vector` produces a report. This is the
+  baseline every later milestone is measured against.
+- **Learn:** retrieval metrics, LLM-as-judge, why the eval must exist before
+  the feature it measures.
+
+### M4: Metadata Graph
+
+- **Build:** `metadata` stage with OpenAlex, Paper, Researcher, Institution,
+  `AUTHORED`, `AFFILIATED_WITH`, `CITES`, Chunk `PART_OF` and `NEXT`.
+- **Done when:** Cypher in the Neo4j console answers "who authored which
+  papers" for the corpus.
+- **Learn:** property graph modeling, Cypher `MATCH` and paths.
+
+### M5: LLM Extraction with Provenance
+
+- **Build:** extraction schema, Pydantic validation, `extract` stage with
+  caching, edges written with `source_chunk_ids`. Hand-label gold edges for
+  the 5 papers.
+- **Done when:** extraction precision and recall per relationship type are in
+  the report.
+- **Learn:** schema-constrained extraction, structured output, why provenance
+  must be designed in from the start.
+
+### M6: Entity Resolution
+
+- **Build:** `resolve` stage (normalize, block, LLM decide), aliases on
+  canonical nodes, config switch to disable it.
+- **Done when:** duplicate rate with and without resolution is measured on
+  the 5-paper corpus.
+- **Learn:** entity resolution trade-offs, precision vs. recall of merges.
+
+### M7: Graph Retrieval and Explore
+
+- **Build:** entity linking, Cypher template library, Text2Cypher fallback,
+  `ask --strategy graph`, `explore` with `--html`.
+- **Done when:** a multi-hop question returns a cited answer with its graph
+  path, and `explore` renders an entity neighborhood.
+- **Learn:** multi-hop traversal, query templates vs. generated Cypher.
+
+### M8: Hybrid Retrieval
+
+- **Build:** RRF fusion, `ask --strategy hybrid`. Scale the corpus to 30
+  papers and the benchmark to 40 questions.
+- **Done when:** the report compares vector, graph, and hybrid per question
+  type. This is the first real result.
+- **Learn:** rank fusion, where each strategy wins and loses.
+
+### M9: Agent
+
+- **Build:** LangGraph workflow (classify, plan, retrieve, check evidence,
+  answer or refuse), trace recording, `ask --strategy auto --trace`.
+- **Done when:** `auto` is in the report, including correct and false
+  refusal rates on unanswerable questions.
+- **Learn:** LangGraph state machines, tool calling, evidence checking.
+
+### M10: Chat
+
+- **Build:** `chat` REPL, history-aware question rewriting, slash commands,
+  saved sessions.
+- **Done when:** a three-turn conversation with follow-up pronouns resolves
+  correctly and `/why` shows each trace.
+- **Learn:** conversational query rewriting, session state.
+
+### M11: Full Benchmark and Experiments
+
+- **Build:** corpus to 100 papers, benchmark to 80 questions, extraction gold
+  set to 20 papers, LightRAG baseline, hop-depth and resolution ablations,
+  judge agreement check.
+- **Done when:** `report.md` covers every experiment in section 9.
+- **Learn:** experiment design, ablations, reporting negative results.
+
+### M12: Packaging and Write-Up
+
+- **Build:** `sync`, `export`, README with setup, tests passing, a terminal
+  recording of a demo, a short write-up of design decisions, results, and
+  limitations.
+- **Done when:** a fresh clone reaches a working `chat` by following the
+  README alone.
+- **Learn:** making a project reproducible for someone else.
+
+### M13: FastAPI Service and Streamlit and Gradio Front Ends
+
+- **Build:** `serve` command with the endpoints in section 2.4, shared
+  Pydantic schemas, background sync jobs, and API tests with FastAPI's test
+  client. Then the `ui` command, a Streamlit app (Library, Ask, Explore,
+  Evaluation pages), and a Gradio chat demo, both calling the API. Update the
+  README and record the demo through the UI.
+- **Done when:** in the Streamlit app, a user can upload a PDF, sync it, ask
+  a cross-paper question, open its citations and subgraph, and view the
+  latest eval report; the Gradio demo answers the same question with a
+  trace; every listener shows `127.0.0.1`.
+- **Learn:** designing an API over an existing core, long-running jobs
+  behind HTTP, keeping UI code thin, Streamlit session state and reruns,
+  Gradio components.

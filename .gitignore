@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets (API keys, NEO4J_PASSWORD)
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Work directory state (graph data, caches, sessions, eval runs)
+.research_agent/
+
+# Local corpora and sample work directories
+corpus/
+work/
+
+# Generated HTML graph exports
+*.html
+!docs/**/*.html
+
+# Logs
+*.log
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
