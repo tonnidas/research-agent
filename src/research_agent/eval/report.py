@@ -51,7 +51,60 @@ def _failures(records: list[dict]) -> list[dict]:
     return sorted(bad, key=badness)[:FAILURES_SHOWN]
 
 
-def render_report(meta: dict, summary: dict, records: list[dict], warnings: list[str]) -> str:
+EXTRACTION_EXAMPLES = 15
+
+
+def _extraction_lines(extraction: dict, meta: dict) -> list[str]:
+    lines = [
+        "",
+        "## Extraction",
+        "",
+        f"Gold edges from `{meta['gold_edges_file']}` for papers "
+        f"{', '.join(extraction['papers'])}. Precision assumes the gold set is complete "
+        "for each covered paper and relationship type.",
+        "",
+    ]
+    rows = [
+        [
+            t,
+            str(v["gold"]),
+            str(v["extracted"]),
+            _fmt(v["precision"]),
+            _fmt(v["recall"]),
+            _fmt(v["f1"]),
+        ]
+        for t, v in extraction["by_type"].items()
+    ]
+    o = extraction["overall"]
+    rows.append(
+        [
+            "**all**",
+            str(o["gold"]),
+            str(o["extracted"]),
+            _fmt(o["precision"]),
+            _fmt(o["recall"]),
+            _fmt(o["f1"]),
+        ]
+    )
+    lines += _table(["Type", "Gold", "Extracted", "Precision", "Recall", "F1"], rows)
+    fps = extraction["false_positives"][:EXTRACTION_EXAMPLES]
+    fns = extraction["false_negatives"][:EXTRACTION_EXAMPLES]
+    if fps:
+        lines += ["", "### Extracted but Not in Gold", ""]
+        lines += [f"- {e['paper_id']} {e['type']}: {e['source']} -> {e['target']}" for e in fps]
+    if fns:
+        lines += ["", "### In Gold but Not Extracted", ""]
+        lines += [f"- {g['paper_id']} {g['type']}: {g['source']} -> {g['target']}" for g in fns]
+    return lines
+
+
+def render_report(
+    meta: dict,
+    summary: dict,
+    records: list[dict],
+    warnings: list[str],
+    extraction: dict | None = None,
+) -> str:
     header = ["Strategy", "Questions"] + [label for _, label in METRIC_COLUMNS]
     lines = [
         f"# Eval Report {meta['started_at']}",
@@ -59,29 +112,36 @@ def render_report(meta: dict, summary: dict, records: list[dict], warnings: list
         f"- **Questions:** {meta['questions']} from `{meta['questions_file']}`",
         f"- **Corpus:** {meta['papers']} papers, chunking {meta['chunking']}",
         f"- **Models:** answer `{meta['models']['answer']}`, judge `{meta['models']['judge']}`, "
+        f"extractor `{meta['models']['extractor']}`, "
         f"embeddings `{meta['models']['embeddings']}`",
         f"- **Retrieval:** top_k {meta['top_k']}; Recall@5 and MRR use the retrieved ranking",
-        "",
-        "## Results by Strategy",
-        "",
     ]
-    lines += _table(header, _metric_rows([(s, v["overall"]) for s, v in summary.items()]))
-    for strategy, v in summary.items():
-        lines += ["", f"## Results by Question Type: {strategy}", ""]
-        type_header = ["Type"] + header[1:]
-        lines += _table(type_header, _metric_rows(list(v["by_type"].items())))
+    if records:
+        lines += ["", "## Results by Strategy", ""]
+        lines += _table(header, _metric_rows([(s, v["overall"]) for s, v in summary.items()]))
+        for strategy, v in summary.items():
+            lines += ["", f"## Results by Question Type: {strategy}", ""]
+            lines += _table(["Type"] + header[1:], _metric_rows(list(v["by_type"].items())))
 
-    lines += [
-        "",
-        "## Judge Agreement",
-        "",
-        "Not reviewed yet. Set `human_agrees` to true or false for each line in "
-        "`judge_sample.jsonl` next to this report.",
-    ]
+    if extraction:
+        lines += _extraction_lines(extraction, meta)
+    if records:
+        lines += [
+            "",
+            "## Judge Agreement",
+            "",
+            "Not reviewed yet. Set `human_agrees` to true or false for each line in "
+            "`judge_sample.jsonl` next to this report.",
+        ]
     if warnings:
         lines += ["", "## Warnings", ""] + [f"- {w}" for w in warnings]
+    if records:
+        lines += _failure_lines(records)
+    return "\n".join(lines).rstrip() + "\n"
 
-    lines += ["", "## Largest Failures", ""]
+
+def _failure_lines(records: list[dict]) -> list[str]:
+    lines = ["", "## Largest Failures", ""]
     failures = _failures(records)
     if not failures:
         lines.append("None.")
@@ -100,4 +160,4 @@ def render_report(meta: dict, summary: dict, records: list[dict], warnings: list
     errors = [r for r in records if r["judge_error"]]
     if errors:
         lines += ["## Judge Errors", ""] + [f"- {r['id']}: {r['judge_error']}" for r in errors]
-    return "\n".join(lines).rstrip() + "\n"
+    return lines

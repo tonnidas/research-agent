@@ -9,6 +9,7 @@ from neo4j import Driver, GraphDatabase
 from neo4j.exceptions import AuthError, ServiceUnavailable
 
 from .config import Config
+from .pipeline.extract import ENTITY_TYPES, PAPER, SIGNATURES
 
 VECTOR_INDEX = "chunk_embedding"
 
@@ -103,7 +104,7 @@ class GraphStore:
         )
 
     def ensure_graph_constraints(self) -> None:
-        for label in ("Paper", "Researcher", "Institution"):
+        for label in ("Paper", "Researcher", "Institution", *ENTITY_TYPES):
             name = f"{label.lower()}_id"
             self._run(
                 f"CREATE CONSTRAINT {name} IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE"
@@ -150,7 +151,9 @@ class GraphStore:
                 # Keep the OpenAlex title once metadata has been found.
                 "MERGE (p:Paper {id: $pid}) SET p.parsed_title = $title, p.file = $file, "
                 "p.num_pages = $pages, p.title = CASE WHEN p.metadata_status = 'found' "
-                "THEN p.title ELSE $title END",
+                "THEN p.title ELSE $title END "
+                # New chunk nodes have no MENTIONED_IN edges, so extraction must rewrite.
+                "REMOVE p.extract_fp",
                 pid=paper["id"],
                 title=paper["title"],
                 file=paper["file"],
@@ -269,6 +272,104 @@ class GraphStore:
             "CALL () { MATCH (n:Chunk) RETURN count(n) AS chunks } "
             "CALL () { MATCH ()-[r:AUTHORED]->() RETURN count(r) AS authored } "
             "CALL () { MATCH ()-[r:CITES]->() RETURN count(r) AS cites } "
-            "RETURN papers, researchers, institutions, chunks, authored, cites"
+            "CALL () { MATCH (n) WHERE n:Method OR n:Dataset OR n:Problem OR n:Concept "
+            "RETURN count(n) AS entities } "
+            "CALL () { MATCH ()-[r]->() WHERE r.source_chunk_ids IS NOT NULL "
+            "RETURN count(r) AS extracted } "
+            "RETURN papers, researchers, institutions, chunks, authored, cites, entities, "
+            "extracted"
         )
         return dict(self._run(query)[0])
+
+    # Extraction ---------------------------------------------------------
+
+    def paper_extract_fp(self, paper_id: str) -> str | None:
+        records = self._run("MATCH (p:Paper {id: $pid}) RETURN p.extract_fp AS fp", pid=paper_id)
+        return records[0]["fp"] if records else None
+
+    def write_extraction(
+        self, paper_id: str, extractions: list[dict], extractor: str, fingerprint: str
+    ) -> None:
+        """Replace one paper's extracted entities and relationships.
+
+        Relationships are shared across papers; each keeps the chunk IDs that support it,
+        so only this paper's chunk IDs are removed before the new ones are added.
+        """
+        prefix = f"{paper_id}:"
+        mentions: dict[str, list[dict]] = {label: [] for label in ENTITY_TYPES}
+        rels: dict[str, dict[tuple, set[str]]] = {t: {} for t in SIGNATURES}
+        for x in extractions:
+            for e in x["entities"]:
+                mentions[e["label"]].append(
+                    {"id": e["id"], "name": e["name"], "chunk": x["chunk_id"]}
+                )
+            for r in x["relations"]:
+                key = (r["source"]["id"], r["target"]["id"])
+                rels[r["type"]].setdefault(key, set()).add(x["chunk_id"])
+
+        def work(tx):
+            for rtype in SIGNATURES:
+                tx.run(
+                    f"MATCH ()-[r:{rtype}]->() "
+                    "WHERE any(c IN r.source_chunk_ids WHERE c STARTS WITH $prefix) "
+                    "SET r.source_chunk_ids = "
+                    "[c IN r.source_chunk_ids WHERE NOT c STARTS WITH $prefix] "
+                    "WITH r WHERE size(r.source_chunk_ids) = 0 DELETE r",
+                    prefix=prefix,
+                )
+            tx.run(
+                "MATCH ()-[m:MENTIONED_IN]->(:Chunk)-[:PART_OF]->(:Paper {id: $pid}) DELETE m",
+                pid=paper_id,
+            )
+            for label, rows in mentions.items():
+                tx.run(
+                    f"UNWIND $rows AS row MERGE (e:{label} {{id: row.id}}) "
+                    "ON CREATE SET e.name = row.name, e.aliases = [row.name] "
+                    "ON MATCH SET e.aliases = CASE WHEN row.name IN e.aliases "
+                    "THEN e.aliases ELSE e.aliases + row.name END "
+                    "WITH e, row MATCH (c:Chunk {id: row.chunk}) MERGE (e)-[:MENTIONED_IN]->(c)",
+                    rows=rows,
+                )
+            for rtype, pairs in rels.items():
+                src, dst = SIGNATURES[rtype]
+                rows = [{"s": a, "t": b, "chunks": sorted(c)} for (a, b), c in pairs.items()]
+                tx.run(
+                    f"UNWIND $rows AS row MATCH (s:{src} {{id: row.s}}), (t:{dst} {{id: row.t}}) "
+                    f"MERGE (s)-[r:{rtype}]->(t) "
+                    "SET r.source_chunk_ids = coalesce(r.source_chunk_ids, []) + "
+                    "[c IN row.chunks WHERE NOT c IN coalesce(r.source_chunk_ids, [])], "
+                    "r.extractor = $extractor "
+                    "SET r.support = size(r.source_chunk_ids)",
+                    rows=rows,
+                    extractor=extractor,
+                )
+            for label in ENTITY_TYPES:
+                tx.run(f"MATCH (e:{label}) WHERE NOT (e)-[:MENTIONED_IN]->() DETACH DELETE e")
+            tx.run(
+                "MATCH (p:Paper {id: $pid}) SET p.extract_fp = $fp", pid=paper_id, fp=fingerprint
+            )
+
+        with self._driver.session(database=self._db) as session:
+            session.execute_write(work)
+
+    def extracted_edges(self) -> list[dict]:
+        """Every extracted relationship, once per paper whose chunks support it."""
+        out = []
+        for rtype, (src, _) in SIGNATURES.items():
+            source_name = "s.id" if src == PAPER else "s.name"
+            records = self._run(
+                f"MATCH (s)-[r:{rtype}]->(t) RETURN {source_name} AS source, t.name AS target, "
+                "t.aliases AS target_aliases, r.source_chunk_ids AS chunks"
+            )
+            for rec in records:
+                for pid in sorted({c.split(":")[0] for c in rec["chunks"]}):
+                    out.append(
+                        {
+                            "paper_id": pid,
+                            "type": rtype,
+                            "source": rec["source"],
+                            "target": rec["target"],
+                            "target_aliases": rec["target_aliases"] or [],
+                        }
+                    )
+        return out

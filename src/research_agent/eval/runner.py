@@ -18,6 +18,7 @@ from ..db import GraphStore
 from ..models import Embedder, model_id
 from ..workspace import Workspace
 from .dataset import Question, load_questions, resolve_gold
+from .extraction import load_gold_edges, score_extraction
 from .judge import judge_answer
 from .metrics import mean, percentile, recall_at_k, reciprocal_rank
 from .report import render_report
@@ -34,6 +35,7 @@ class EvalRun:
     records: list[dict]
     summary: dict
     warnings: list[str] = field(default_factory=list)
+    extraction: dict | None = None
 
 
 def _load_chunks(ws: Workspace) -> dict[str, list[dict]]:
@@ -165,8 +167,10 @@ def run_eval(
     store: GraphStore,
     emb: Embedder,
     answer_llm: BaseChatModel,
-    judge_llm: BaseChatModel,
+    judge_llm: BaseChatModel | None,
     on_progress: Callable[[int, int, str], None] | None = None,
+    gold_edges_path: Path | None = None,
+    extraction_only: bool = False,
 ) -> EvalRun:
     unknown = [s for s in strategies if s not in IMPLEMENTED_STRATEGIES]
     if unknown:
@@ -174,7 +178,12 @@ def run_eval(
             f"strategies not implemented yet: {', '.join(unknown)} "
             f"(available: {', '.join(IMPLEMENTED_STRATEGIES)})"
         )
-    questions = load_questions(questions_path)
+    if extraction_only:
+        strategies = []
+    gold_edges_path = gold_edges_path or ws.state_dir / "eval" / "gold_edges.jsonl"
+    if extraction_only and not gold_edges_path.exists():
+        raise ValueError(f"{gold_edges_path} does not exist")
+    questions = load_questions(questions_path) if strategies else []
     if sample is not None and sample < len(questions):
         questions = random.Random(SEED).sample(questions, sample)
     chunks_by_paper = _load_chunks(ws)
@@ -207,8 +216,11 @@ def run_eval(
                 out.flush()
 
     summary = summarize(records)
+    extraction = None
+    if gold_edges_path.exists():
+        extraction = score_extraction(load_gold_edges(gold_edges_path), store.extracted_edges())
     warnings = []
-    if config.models.judge == config.models.answer:
+    if records and config.models.judge == config.models.answer:
         warnings.append(
             "The judge uses the same model as the answer step, which can bias scores upward. "
             "Set models.judge to a different model when possible."
@@ -234,9 +246,13 @@ def run_eval(
         "models": {role: model_id(ref) for role, ref in config.models.roles().items()},
         "top_k": config.retrieval.top_k,
         "chunking": config.chunking.model_dump(),
+        "gold_edges_file": str(gold_edges_path) if extraction else None,
     }
     (run_dir / "summary.json").write_text(
-        json.dumps({"meta": meta, "summary": summary, "warnings": warnings}, indent=2)
+        json.dumps(
+            {"meta": meta, "summary": summary, "extraction": extraction, "warnings": warnings},
+            indent=2,
+        )
     )
-    (run_dir / "report.md").write_text(render_report(meta, summary, records, warnings))
-    return EvalRun(run_dir, records, summary, warnings)
+    (run_dir / "report.md").write_text(render_report(meta, summary, records, warnings, extraction))
+    return EvalRun(run_dir, records, summary, warnings, extraction)

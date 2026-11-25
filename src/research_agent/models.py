@@ -46,19 +46,31 @@ def chat_model(config: Config, role: str) -> BaseChatModel:
         kwargs = {}
         if ref.reasoning is not None:
             kwargs["reasoning"] = ref.reasoning
+        if ref.max_tokens is not None:
+            kwargs["num_predict"] = ref.max_tokens
         return ChatOllama(model=ref.model, base_url=config.ollama.base_url, temperature=0, **kwargs)
     if ref.provider == "anthropic":
         try:
             from langchain_anthropic import ChatAnthropic
         except ImportError as e:
             raise _missing("langchain-anthropic", "Anthropic") from e
-        return ChatAnthropic(model=ref.model, api_key=_api_key(config, ref), temperature=0)
+        return ChatAnthropic(
+            model=ref.model,
+            api_key=_api_key(config, ref),
+            temperature=0,
+            max_tokens=ref.max_tokens or 4096,
+        )
     if ref.provider == "openai":
         try:
             from langchain_openai import ChatOpenAI
         except ImportError as e:
             raise _missing("langchain-openai", "OpenAI") from e
-        return ChatOpenAI(model=ref.model, api_key=_api_key(config, ref), temperature=0)
+        return ChatOpenAI(
+            model=ref.model,
+            api_key=_api_key(config, ref),
+            temperature=0,
+            max_tokens=ref.max_tokens,
+        )
     raise ModelError(f"unknown provider {ref.provider}")
 
 

@@ -114,6 +114,8 @@ All commands are `python research_agent.py <command>`.
     implemented strategy).
   - `--questions <file>` (default `eval/questions.jsonl`).
   - `--sample N`: run a random subset for quick checks.
+  - `--extraction-only`: score extraction against `eval/gold_edges.jsonl`
+    without answering questions.
 - **`export`**: write the graph to CSV or GraphML (`--format csv|graphml`).
 - **`serve`**: start the local FastAPI service on the current work
   directory (section 2.4).
@@ -265,7 +267,7 @@ research_agent/
 │   │   ├── chunk.py
 │   │   ├── embed.py
 │   │   ├── metadata.py      # OpenAlex client
-│   │   ├── extract.py
+│   │   ├── extract.py       # extraction schema, prompt, validation
 │   │   ├── resolve.py
 │   │   └── run.py           # stage runner: fingerprints, skip, resume, errors
 │   ├── retrieval/
@@ -290,6 +292,7 @@ research_agent/
 │   │   └── gradio_app.py    # single-page chat demo
 │   └── eval/
 │       ├── dataset.py
+│       ├── extraction.py    # gold edges and extraction precision/recall/F1
 │       ├── metrics.py
 │       ├── judge.py         # LLM-as-judge prompts and scoring
 │       ├── baselines.py     # LightRAG adapter
@@ -350,9 +353,11 @@ Structural:
 Every extracted relationship carries:
 
 - `source_chunk_ids`: list of chunk IDs whose text supports the edge.
-- `confidence`: extractor score in `[0, 1]`.
-- `extractor`: model name and prompt version, for example
-  `ollama/gemma4:12b-mlx@extract-v2`.
+- `support`: the number of those chunks. Self-reported LLM confidence scores
+  are poorly calibrated, so the count of independent supporting passages is
+  used instead.
+- `extractor`: model ID, for example `ollama/gemma4:12b-mlx`. The prompt
+  version is part of the stage fingerprint in the manifest.
 
 An edge with no `source_chunk_ids` is never written. This rule is what makes
 graph answers citable.
@@ -403,11 +408,26 @@ parse -> chunk -> embed -> metadata -> extract -> resolve -> index
   OpenAlex often links a reference to a different version of a paper
   (preprint vs. proceedings), so the title match finds edges it misses. Each
   edge records `found_by`.
-- **extract**: run schema-constrained extraction on chunks from the Abstract,
-  Method, and Experiments sections (configurable). The prompt includes the
-  allowed node and relationship types and asks for JSON that a Pydantic model
-  validates. Invalid output is retried once, then logged and skipped. Raw
-  output is cached so resolution can rerun without new LLM calls.
+- **extract**: run schema-constrained extraction (structured output against a
+  Pydantic schema) on each chunk whose section kind is in
+  `extraction.section_kinds` (default: abstract, introduction, method, body,
+  experiments, conclusion, page). Related work and appendices are left out
+  because the model attributes other papers' methods to the paper itself.
+  - **Validation:** an entity is kept only if its name appears in the chunk
+    text (8 words at most). A relationship is kept only if both endpoints
+    have the type its signature requires (`PROPOSES`, `EVALUATED_ON`, and
+    `COMPARES_WITH` start at the paper). An endpoint named only in a
+    relationship is added as an entity if it is grounded. Self-loops and
+    duplicates are dropped. Drop counts by reason go into the manifest.
+  - **Caching:** results are cached per chunk, keyed by the prompt version,
+    model, paper title, and chunk text, and saved after every chunk, so an
+    interrupted run repeats at most one call. Stages after `--stage embed`
+    rewrite extraction from this cache; only `--stage extract` calls the LLM
+    again.
+  - **Invalid output** is retried once, then counted as `invalid_output` and
+    not cached, so the next run tries again.
+  - The extractor role has `max_tokens: 2048`; without a cap, local models
+    occasionally generate structured output that never ends.
 - **resolve**: merge entity mentions into canonical entities (section 5.1).
 - **index**: write resolved entities and edges with provenance, then create or
   refresh indexes.
@@ -560,7 +580,20 @@ openai:    { api_key_env: OPENAI_API_KEY }
 - Authorship and affiliation edges come from OpenAlex, so they are gold for
   free.
 - `PROPOSES`, `EVALUATED_ON`, `ADDRESSES`, and `COMPARES_WITH` are labeled by
-  hand for 20 papers in `eval/gold_edges.jsonl`.
+  hand for 20 papers in `eval/gold_edges.jsonl`, one edge per line:
+
+```json
+{"paper_id": "2006.04131", "type": "EVALUATED_ON", "source": "paper", "target": "Pubmed", "aliases": ["PubMed"]}
+{"paper_id": "2110.02027", "type": "ADDRESSES", "source": "ProGCL", "source_aliases": ["ProGCL-mix"], "target": "false negatives"}
+```
+
+- `source` is `"paper"` for relationships that start at the paper. Names are
+  compared after the same normalization as entity IDs, against `aliases` and
+  the extracted entity's aliases.
+- Only the papers and relationship types present in the file are scored.
+  Precision assumes the file lists every true edge for each covered paper and
+  type. `eval --extraction-only` scores extraction without running the
+  question benchmark.
 
 ### Metrics
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -10,9 +11,10 @@ from pathlib import Path
 
 from ..config import Config
 from ..db import EmbeddingMeta, GraphStore, StoreError
-from ..models import Embedder, ModelError, embedder, model_id
+from ..models import Embedder, ModelError, chat_model, embedder, model_id
 from ..workspace import Manifest, Workspace, cache_name, file_sha256, write_json_atomic
 from .chunk import CHUNKER_VERSION, chunk_paper
+from .extract import EXTRACT_VERSION, ChunkExtraction, extract_chunk
 from .metadata import (
     METADATA_VERSION,
     OpenAlexClient,
@@ -22,7 +24,7 @@ from .metadata import (
 )
 from .parse import PARSER_VERSION, ParsedPaper, parse_pdf
 
-STAGES = ("parse", "chunk", "embed", "metadata")
+STAGES = ("parse", "chunk", "embed", "metadata", "extract")
 # Bump when the stored chunk properties or embedding input change.
 EMBED_VERSION = 1
 
@@ -53,16 +55,35 @@ def _fingerprints(sha256: str, config: Config) -> dict[str, str]:
     )
     embed_fp = f"{chunk_fp}|embed={EMBED_VERSION}|model={model_id(config.models.embeddings)}"
     metadata_fp = f"{parse_fp}|metadata={METADATA_VERSION}"
-    return {"parse": parse_fp, "chunk": chunk_fp, "embed": embed_fp, "metadata": metadata_fp}
+    x = config.extraction
+    extract_fp = (
+        f"{chunk_fp}|extract={EXTRACT_VERSION}|model={model_id(config.models.extractor)}"
+        f"|kinds={','.join(sorted(x.section_kinds))}"
+    )
+    return {
+        "parse": parse_fp,
+        "chunk": chunk_fp,
+        "embed": embed_fp,
+        "metadata": metadata_fp,
+        "extract": extract_fp,
+    }
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 class _EmbedResources:
     """Neo4j and embedding clients, opened on first use and checked for model changes."""
 
-    def __init__(self, config, store_factory, embedder_factory, reset_allowed: bool):
+    def __init__(
+        self, config, store_factory, embedder_factory, reset_allowed: bool, extractor_factory
+    ):
         self._config = config
         self._store_factory = store_factory
         self._embedder_factory = embedder_factory
+        self._extractor_factory = extractor_factory
+        self._extractor = None
         self._reset_allowed = reset_allowed
         self.store: GraphStore | None = None
         self.embedder: Embedder | None = None
@@ -92,6 +113,14 @@ class _EmbedResources:
             self.store.ensure_graph_constraints()
         return self.store, self.embedder
 
+    def extractor(self):
+        if self._extractor is None:
+            try:
+                self._extractor = self._extractor_factory(self._config)
+            except ModelError as e:
+                raise BuildError(str(e)) from e
+        return self._extractor
+
     def close(self) -> None:
         if self.store is not None:
             if self.wrote:
@@ -115,6 +144,7 @@ def build(
     store_factory: Callable[[Config], GraphStore] | None = None,
     embedder_factory: Callable[[Config], Embedder] | None = None,
     metadata_client_factory: Callable[[Config], OpenAlexClient] | None = None,
+    extractor_factory: Callable[[Config], object] | None = None,
 ) -> BuildReport:
     if stage is not None and stage not in STAGES:
         raise ValueError(f"unknown stage '{stage}'; choose from: {', '.join(STAGES)}")
@@ -123,6 +153,9 @@ def build(
     ws.create()
     # Forcing a stage also reruns every stage after it.
     forced = set(STAGES[STAGES.index(stage) :]) if stage else set()
+    # Only the stage named in --stage bypasses its cache (OpenAlex responses, LLM
+    # extractions); stages after it are rewritten from their caches.
+    refresh = stage
 
     manifest = Manifest.load(ws.manifest_path)
     files = ws.corpus_files()
@@ -136,6 +169,7 @@ def build(
         store_factory or GraphStore.connect,
         embedder_factory or embedder,
         reset_allowed="embed" in forced and limit is None,
+        extractor_factory=extractor_factory or (lambda c: chat_model(c, "extractor")),
     )
     openalex = None
     if config.metadata.enabled:
@@ -144,7 +178,17 @@ def build(
     try:
         for path in files:
             _build_one(
-                ws, config, manifest, path, forced, present, resources, openalex, report, on_file
+                ws,
+                config,
+                manifest,
+                path,
+                forced,
+                refresh,
+                present,
+                resources,
+                openalex,
+                report,
+                on_file,
             )
         if resources.store is not None:
             if openalex is not None:
@@ -180,6 +224,41 @@ def _citation_inputs(ws: Workspace, manifest: Manifest, present: set[str]) -> di
     return papers
 
 
+def _extract_paper(
+    ws, config, entry, chunks_path, extraction_path, resources, *, use_cache, on_chunk
+) -> list[ChunkExtraction]:
+    """Extract every selected chunk, reusing cached results chunk by chunk.
+
+    The cache is saved after each chunk, so an interrupted run loses at most one call.
+    """
+    chunks = [
+        c
+        for c in json.loads(chunks_path.read_text())
+        if c["section_kind"] in config.extraction.section_kinds
+    ]
+    cache = json.loads(extraction_path.read_text()) if extraction_path.exists() else {}
+    model = model_id(config.models.extractor)
+    title = entry["stats"].get("title", "")
+    results = []
+    for i, chunk in enumerate(chunks, start=1):
+        cache_key = _hash(f"{EXTRACT_VERSION}|{model}|{title}|{chunk['text']}")
+        hit = cache.get(chunk["id"])
+        if use_cache and hit and hit["key"] == cache_key:
+            results.append(ChunkExtraction.from_dict(hit["result"]))
+            continue
+        on_chunk(i, len(chunks))
+        result = extract_chunk(resources.extractor(), chunk, entry["paper_id"], title)
+        if not result.skipped:  # unparseable output is retried on the next run
+            cache[chunk["id"]] = {"key": cache_key, "result": result.to_dict()}
+            write_json_atomic(extraction_path, cache)
+        results.append(result)
+    # Drop entries for chunks that no longer exist. Written even when empty, since the
+    # file's presence marks the stage as done.
+    keep = {c["id"] for c in chunks}
+    write_json_atomic(extraction_path, {k: v for k, v in cache.items() if k in keep})
+    return results
+
+
 def _cached_metadata(cached: dict) -> dict | None:
     if not cached.get("work"):
         return None
@@ -192,7 +271,7 @@ def _read_metadata_cache(ws: Workspace, paper_id: str) -> dict | None:
 
 
 def _build_one(
-    ws, config, manifest, path, forced, present, resources, openalex, report, on_file
+    ws, config, manifest, path, forced, refresh, present, resources, openalex, report, on_file
 ) -> None:
     key = ws.rel(path)
     if on_file:
@@ -271,7 +350,7 @@ def _build_one(
             or store.paper_metadata_status(pid) is None
         ):
             # The cache holds the raw OpenAlex response, so parsing changes need no refetch.
-            cached = None if "metadata" in forced else _read_metadata_cache(ws, pid)
+            cached = None if refresh == "metadata" else _read_metadata_cache(ws, pid)
             if cached is None or "work" not in cached:
                 if parsed is None:
                     parsed = ParsedPaper.from_dict(json.loads(parsed_path.read_text()))
@@ -287,6 +366,48 @@ def _build_one(
             report.ran["metadata"] += 1
         else:
             report.skipped["metadata"] += 1
+
+        current_stage = "extract"
+        extraction_path = ws.extraction_dir / cache_name(pid)
+        if not config.extraction.enabled:
+            report.skipped["extract"] += 1
+        elif (
+            "extract" in forced
+            or not _is_done(entry, "extract", fps["extract"], extraction_path)
+            or store.paper_extract_fp(pid) != fps["extract"]
+        ):
+            results = _extract_paper(
+                ws,
+                config,
+                entry,
+                chunks_path,
+                extraction_path,
+                resources,
+                use_cache=refresh != "extract",
+                on_chunk=lambda i, n: on_file and on_file(f"{key} (extract {i}/{n})"),
+            )
+            store.write_extraction(
+                pid,
+                [r.to_dict() for r in results],
+                model_id(config.models.extractor),
+                fps["extract"],
+            )
+            entry["stages"]["extract"] = {"fingerprint": fps["extract"], "completed_at": _now()}
+            dropped: dict[str, int] = {}
+            for r in results:
+                for reason, n in r.dropped.items():
+                    dropped[reason] = dropped.get(reason, 0) + n
+            entry["stats"]["extraction"] = {
+                "chunks": len(results),
+                "entities": len({(e.label, e.id) for r in results for e in r.entities}),
+                "relations": len(
+                    {(x.type, x.source.id, x.target.id) for r in results for x in r.relations}
+                ),
+                "dropped": dropped,
+            }
+            report.ran["extract"] += 1
+        else:
+            report.skipped["extract"] += 1
 
         entry["error"] = None
         manifest.save()
@@ -333,7 +454,11 @@ def paper_statuses(ws: Workspace, config: Config) -> list[PaperStatus]:
             state, detail = "failed", entry["error"]
         else:
             fps = _fingerprints(file_sha256(present[key]), config)
-            stages = [s for s in STAGES if s != "metadata" or config.metadata.enabled]
+            disabled = {
+                "metadata": not config.metadata.enabled,
+                "extract": not config.extraction.enabled,
+            }
+            stages = [s for s in STAGES if not disabled.get(s)]
             done = all(entry["stages"].get(s, {}).get("fingerprint") == fps[s] for s in stages)
             state, detail = ("built", "") if done else ("stale", "rerun init")
             if stats.get("used_page_fallback"):

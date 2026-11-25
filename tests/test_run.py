@@ -1,15 +1,15 @@
 import json
 
 import pytest
-from conftest import FakeEmbedder, FakeStore, make_pdf, paper_pages
+from conftest import FakeEmbedder, FakeExtractor, FakeStore, make_pdf, paper_pages
 
 from research_agent.config import Config
 from research_agent.db import EmbeddingMeta
 from research_agent.pipeline.run import BuildError, build, paper_statuses
 from research_agent.workspace import Manifest, Workspace
 
-ALL = {"parse": 2, "chunk": 2, "embed": 2, "metadata": 2}
-NONE = {"parse": 0, "chunk": 0, "embed": 0, "metadata": 0}
+ALL = {"parse": 2, "chunk": 2, "embed": 2, "metadata": 2, "extract": 2}
+NONE = {"parse": 0, "chunk": 0, "embed": 0, "metadata": 0, "extract": 0}
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def ws(tmp_path):
 
 
 @pytest.fixture
-def run(fake_store, fake_embedder, fake_openalex):
+def run(fake_store, fake_embedder, fake_openalex, fake_extractor):
     def _run(ws, config=None, embedder=None, **kwargs):
         emb = embedder or fake_embedder
         return build(
@@ -32,6 +32,7 @@ def run(fake_store, fake_embedder, fake_openalex):
             store_factory=lambda c: fake_store,
             embedder_factory=lambda c: emb,
             metadata_client_factory=lambda c: fake_openalex,
+            extractor_factory=lambda c: fake_extractor,
             **kwargs,
         )
 
@@ -57,19 +58,25 @@ def test_chunk_config_change_reruns_chunk_and_embed(ws, run):
     run(ws)
     config = Config()
     config.chunking.target_tokens = 120
-    assert run(ws, config).ran == {"parse": 0, "chunk": 2, "embed": 2, "metadata": 0}
+    assert run(ws, config).ran == {"parse": 0, "chunk": 2, "embed": 2, "metadata": 0, "extract": 2}
 
 
 def test_forced_stage_reruns_downstream(ws, run):
     run(ws)
     assert run(ws, stage="parse").ran == ALL
-    assert run(ws, stage="embed").ran == {"parse": 0, "chunk": 0, "embed": 2, "metadata": 2}
+    assert run(ws, stage="embed").ran == {
+        "parse": 0,
+        "chunk": 0,
+        "embed": 2,
+        "metadata": 2,
+        "extract": 2,
+    }
 
 
 def test_lost_neo4j_data_is_re_embedded(ws, run, fake_store):
     run(ws)
     fake_store.chunks.pop("2006.04131")
-    assert run(ws).ran == {"parse": 0, "chunk": 0, "embed": 1, "metadata": 0}
+    assert run(ws).ran == {"parse": 0, "chunk": 0, "embed": 1, "metadata": 0, "extract": 1}
 
 
 def test_changed_file_is_rebuilt(ws, run):
@@ -77,7 +84,7 @@ def test_changed_file_is_rebuilt(ws, run):
     pages = paper_pages()
     pages[0].append(("A new paragraph about edge dropping.", 10))
     make_pdf(ws.corpus_dir / "2006.04131.pdf", pages)
-    assert run(ws).ran == {"parse": 1, "chunk": 1, "embed": 1, "metadata": 1}
+    assert run(ws).ran == {"parse": 1, "chunk": 1, "embed": 1, "metadata": 1, "extract": 1}
 
 
 def test_embedding_model_change_is_refused(ws, run):
@@ -94,7 +101,7 @@ def test_embedding_model_change_with_full_reembed(ws, run, fake_store):
     run(ws)
     other = FakeEmbedder("fake/other", dim=8)
     report = run(ws, embedder=other, stage="embed")
-    assert report.ran == {"parse": 0, "chunk": 0, "embed": 2, "metadata": 2}
+    assert report.ran == {"parse": 0, "chunk": 0, "embed": 2, "metadata": 2, "extract": 2}
     assert fake_store.dropped == 1
     assert fake_store.meta == EmbeddingMeta("fake/other", 8)
 
@@ -112,6 +119,7 @@ def test_unreachable_store_stops_build(ws):
             store_factory=broken,
             embedder_factory=lambda c: FakeEmbedder(),
             metadata_client_factory=lambda c: None,
+            extractor_factory=lambda c: FakeExtractor(),
         )
     # Parse and chunk for the first file were saved before the stop.
     manifest = Manifest.load(ws.manifest_path)
@@ -128,7 +136,7 @@ def test_bad_pdf_is_recorded_and_others_continue(ws, run):
 
 
 def test_limit_and_rebuild(ws, run):
-    assert run(ws, limit=1).ran == {"parse": 1, "chunk": 1, "embed": 1, "metadata": 1}
+    assert run(ws, limit=1).ran == {"parse": 1, "chunk": 1, "embed": 1, "metadata": 1, "extract": 1}
     assert run(ws, rebuild=True).ran == ALL
 
 
@@ -158,17 +166,17 @@ def test_interrupted_build_resumes(ws, run, monkeypatch):
     manifest = Manifest.load(ws.manifest_path)
     stages = {k: sorted(v["stages"]) for k, v in manifest.papers.items()}
     assert stages == {
-        "corpus/2006.04131.pdf": ["chunk", "embed", "metadata", "parse"],
+        "corpus/2006.04131.pdf": ["chunk", "embed", "extract", "metadata", "parse"],
         "corpus/2010.13902.pdf": ["parse"],
     }
 
     monkeypatch.setattr(run_module, "chunk_paper", real)
-    assert run(ws).ran == {"parse": 0, "chunk": 1, "embed": 1, "metadata": 1}
+    assert run(ws).ran == {"parse": 0, "chunk": 1, "embed": 1, "metadata": 1, "extract": 1}
 
 
 def test_unknown_stage(ws, run):
     with pytest.raises(ValueError):
-        run(ws, stage="extract")
+        run(ws, stage="resolve")
 
 
 def test_fake_store_is_fresh_per_test():
@@ -201,6 +209,7 @@ def test_metadata_not_found_is_recorded(ws, fake_store, fake_embedder):
         store_factory=lambda c: fake_store,
         embedder_factory=lambda c: fake_embedder,
         metadata_client_factory=lambda c: oa,
+        extractor_factory=lambda c: FakeExtractor(),
     )
     assert fake_store.paper_metadata_status("2006.04131") == "not_found"
     assert fake_store.paper_metadata_status("2010.13902") == "found"
@@ -216,6 +225,7 @@ def test_metadata_disabled(ws, run, fake_openalex):
         store_factory=lambda c: FakeStore(),
         embedder_factory=lambda c: FakeEmbedder(),
         metadata_client_factory=lambda c: fake_openalex,
+        extractor_factory=lambda c: FakeExtractor(),
     )
     assert report.ran["metadata"] == 0 and report.skipped["metadata"] == 2
     assert fake_openalex.lookups == []
@@ -237,6 +247,57 @@ def test_citations_found_from_reference_titles(tmp_path, fake_store, fake_embedd
         store_factory=lambda c: fake_store,
         embedder_factory=lambda c: fake_embedder,
         metadata_client_factory=lambda c: fake_openalex,
+        extractor_factory=lambda c: FakeExtractor(),
     )
     assert report.citations == 1
     assert fake_store.citations == [("2101.00002", "2101.00001", "reference_title")]
+
+
+def test_extraction_writes_grounded_items_with_provenance(ws, run, fake_store, fake_extractor):
+    report = run(ws)
+    assert report.ran["extract"] == 2
+    edges = fake_store.extracted_edges()
+    assert edges and all(e["chunks"] for e in fake_store.extraction_rows())
+    # The fake also returns an ungrounded entity and relation; both are dropped.
+    names = {
+        e["name"] for rows in fake_store.extractions.values() for x in rows for e in x["entities"]
+    }
+    assert "Hallucinated Net" not in names
+    manifest = Manifest.load(ws.manifest_path)
+    stats = manifest.papers["corpus/2006.04131.pdf"]["stats"]["extraction"]
+    assert stats["dropped"]["entity_not_in_text"] > 0
+
+
+def test_extraction_cache_reused_unless_stage_forced(ws, run, fake_extractor):
+    run(ws)
+    calls = fake_extractor.calls
+    assert calls > 0
+    run(ws, stage="embed")  # downstream extract is rewritten from the cache
+    assert fake_extractor.calls == calls
+    run(ws, stage="extract")  # the named stage calls the LLM again
+    assert fake_extractor.calls == 2 * calls
+
+
+def test_extraction_resumes_mid_paper(ws, run, fake_extractor):
+    fake_extractor.fail_after = 2
+    report = run(ws)
+    assert [k for k, _ in report.failed] == ["corpus/2006.04131.pdf", "corpus/2010.13902.pdf"]
+    fake_extractor.fail_after = None
+    total = sum(
+        1
+        for f in ws.chunks_dir.glob("*.json")
+        for c in json.loads(f.read_text())
+        if c["section_kind"] in Config().extraction.section_kinds
+    )
+    report = run(ws)
+    assert not report.failed
+    # The 2 chunks extracted before the failure were not sent again.
+    assert fake_extractor.calls == total
+
+
+def test_extraction_disabled(ws, run, fake_extractor):
+    config = Config()
+    config.extraction.enabled = False
+    report = run(ws, config)
+    assert report.ran["extract"] == 0 and fake_extractor.calls == 0
+    assert all(s.state == "built" for s in paper_statuses(ws, config))

@@ -21,16 +21,18 @@ class ModelRef(_Strict):
     model: str
     # Reasoning ("thinking") for models that support it. None keeps the model default.
     reasoning: bool | None = None
+    # Cap on generated tokens. Guards against structured output that never stops.
+    max_tokens: int | None = Field(None, gt=0)
 
 
-def _llm(model: str = "gemma4:12b-mlx") -> ModelRef:
-    return ModelRef(provider="ollama", model=model, reasoning=False)
+def _llm(model: str = "gemma4:12b-mlx", max_tokens: int | None = None) -> ModelRef:
+    return ModelRef(provider="ollama", model=model, reasoning=False, max_tokens=max_tokens)
 
 
 class Models(_Strict):
     answer: ModelRef = Field(default_factory=_llm)
     agent: ModelRef = Field(default_factory=_llm)
-    extractor: ModelRef = Field(default_factory=_llm)
+    extractor: ModelRef = Field(default_factory=lambda: _llm(max_tokens=2048))
     judge: ModelRef = Field(default_factory=_llm)
     embeddings: ModelRef = Field(
         default_factory=lambda: ModelRef(provider="ollama", model="nomic-embed-text")
@@ -66,6 +68,39 @@ class Metadata(_Strict):
     mailto: str | None = None
 
 
+SectionKind = Literal[
+    "front",
+    "abstract",
+    "introduction",
+    "related_work",
+    "method",
+    "experiments",
+    "body",
+    "conclusion",
+    "back_matter",
+    "references",
+    "appendix",
+    "page",
+]
+
+
+class Extraction(_Strict):
+    enabled: bool = True
+    # Related work and appendices mention many other papers' methods, which the
+    # extractor tends to attribute to the paper itself.
+    section_kinds: list[SectionKind] = Field(
+        default_factory=lambda: [
+            "abstract",
+            "introduction",
+            "method",
+            "body",
+            "experiments",
+            "conclusion",
+            "page",
+        ]
+    )
+
+
 class Retrieval(_Strict):
     top_k: int = Field(8, gt=0)
 
@@ -83,6 +118,7 @@ class Config(_Strict):
     chunking: Chunking = Field(default_factory=Chunking)
     retrieval: Retrieval = Field(default_factory=Retrieval)
     metadata: Metadata = Field(default_factory=Metadata)
+    extraction: Extraction = Field(default_factory=Extraction)
 
     def api_key_env(self, provider: Provider) -> str | None:
         if provider in HOSTED_PROVIDERS:

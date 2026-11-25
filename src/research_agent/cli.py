@@ -125,9 +125,10 @@ def init(
         console.print(
             f"Graph: {g['papers']} papers, {g['researchers']} researchers, "
             f"{g['institutions']} institutions, {g['chunks']} chunks, "
-            f"{g['authored']} AUTHORED, {g['cites']} CITES"
+            f"{g['authored']} AUTHORED, {g['cites']} CITES, "
+            f"{g.get('entities', 0)} extracted entities, "
+            f"{g.get('extracted', 0)} extracted relationships"
         )
-    console.print("[dim]LLM extraction (methods, datasets, problems) starts in M5.[/dim]")
     if report.failed:
         raise typer.Exit(code=1)
 
@@ -306,6 +307,9 @@ def eval_cmd(
         None, "--questions", help="Question file (default .research_agent/eval/questions.jsonl)."
     ),
     sample: int | None = typer.Option(None, "--sample", min=1, help="Random subset size."),
+    extraction_only: bool = typer.Option(
+        False, "--extraction-only", help="Score only extraction against gold_edges.jsonl."
+    ),
 ) -> None:
     """Run the benchmark and write a report."""
     chosen = [s.strip() for s in strategies.split(",") if s.strip()]
@@ -336,11 +340,12 @@ def eval_cmd(
                     sample=sample,
                     store=store,
                     emb=embedder(config),
-                    answer_llm=chat_model(config, "answer"),
-                    judge_llm=chat_model(config, "judge"),
+                    answer_llm=None if extraction_only else chat_model(config, "answer"),
+                    judge_llm=None if extraction_only else chat_model(config, "judge"),
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),
+                    extraction_only=extraction_only,
                 )
-    except (StoreError, ModelError, DatasetError) as e:
+    except (StoreError, ModelError, DatasetError, ValueError) as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=1) from e
 
@@ -370,7 +375,21 @@ def eval_cmd(
             "p50_seconds",
         )
         table.add_row(strategy, *("-" if o[k] is None else f"{o[k]:.2f}" for k in keys))
-    console.print(table)
+    if run.records:
+        console.print(table)
+    if run.extraction:
+        xt = Table(show_header=True, header_style="bold", title="Extraction")
+        for col in ("Type", "Gold", "Extracted", "Precision", "Recall", "F1"):
+            xt.add_column(col)
+        rows = list(run.extraction["by_type"].items()) + [("all", run.extraction["overall"])]
+        for name, v in rows:
+            xt.add_row(
+                name,
+                str(v["gold"]),
+                str(v["extracted"]),
+                *("-" if v[k] is None else f"{v[k]:.2f}" for k in ("precision", "recall", "f1")),
+            )
+        console.print(xt)
     for w in run.warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(w)}", highlight=False)
     console.print(f"Report: {run.run_dir / 'report.md'}")

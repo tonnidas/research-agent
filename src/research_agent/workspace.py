@@ -58,6 +58,10 @@ class Workspace:
         return self.state_dir / "cache" / "metadata"
 
     @property
+    def extraction_dir(self) -> Path:
+        return self.state_dir / "cache" / "extraction"
+
+    @property
     def is_initialized(self) -> bool:
         return self.config_path.exists()
 

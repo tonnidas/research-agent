@@ -98,6 +98,8 @@ class FakeStore:
         self.dropped = 0
         self.metadata: dict[str, dict] = {}
         self.citations: list = []
+        self.extractions: dict[str, list[dict]] = {}
+        self.extract_fps: dict[str, str] = {}
 
     def __enter__(self):
         return self
@@ -126,6 +128,7 @@ class FakeStore:
         return len(self.chunks.get(paper_id, []))
 
     def replace_paper_chunks(self, paper, chunks, vectors):
+        self.extract_fps.pop(paper["id"], None)
         self.papers[paper["id"]] = paper
         self.chunks[paper["id"]] = list(zip(chunks, vectors, strict=True))
 
@@ -155,6 +158,42 @@ class FakeStore:
             "authored": sum(len(m["authors"]) for m in found),
             "cites": len({(a, b) for a, b, _ in self.citations}),
         }
+
+    # Extraction
+    def paper_extract_fp(self, paper_id):
+        return self.extract_fps.get(paper_id)
+
+    def write_extraction(self, paper_id, extractions, extractor, fingerprint):
+        self.extractions[paper_id] = extractions
+        self.extract_fps[paper_id] = fingerprint
+
+    def extraction_rows(self):
+        rows = []
+        for pid, items in self.extractions.items():
+            for x in items:
+                for r in x["relations"]:
+                    rows.append(
+                        {
+                            "paper_id": pid,
+                            "type": r["type"],
+                            "source": r["source"]["id"]
+                            if r["source"]["label"] == "Paper"
+                            else r["source"]["name"],
+                            "target": r["target"]["name"],
+                            "target_aliases": [r["target"]["name"]],
+                            "chunks": [x["chunk_id"]],
+                        }
+                    )
+        return rows
+
+    def extracted_edges(self):
+        seen, out = set(), []
+        for r in self.extraction_rows():
+            key = (r["paper_id"], r["type"], r["source"], r["target"])
+            if key not in seen:
+                seen.add(key)
+                out.append({k: v for k, v in r.items() if k != "chunks"})
+        return out
 
     def vector_search(self, vector, k):
         scored = []
@@ -243,3 +282,41 @@ class FakeOpenAlex:
 @pytest.fixture
 def fake_openalex():
     return FakeOpenAlex()
+
+
+class FakeExtractor:
+    """Stands in for the extractor LLM. Returns one grounded relation per chunk plus
+    one ungrounded entity and relation that validation must drop."""
+
+    def __init__(self):
+        self.calls = 0
+        self.fail_after: int | None = None
+
+    def with_structured_output(self, schema, method=None):
+        return self
+
+    def invoke(self, messages):
+        from research_agent.pipeline.extract import _Extraction
+
+        if self.fail_after is not None and self.calls >= self.fail_after:
+            raise RuntimeError("extractor unavailable")
+        self.calls += 1
+        return _Extraction.model_validate(
+            {
+                "entities": [
+                    {"name": "graph contrastive learning", "type": "Concept"},
+                    {"name": "two views", "type": "Method"},
+                    {"name": "Hallucinated Net", "type": "Method"},
+                ],
+                "relations": [
+                    {"type": "PROPOSES", "source": "THIS_PAPER", "target": "two views"},
+                    {"type": "USES", "source": "two views", "target": "graph contrastive learning"},
+                    {"type": "PROPOSES", "source": "THIS_PAPER", "target": "Hallucinated Net"},
+                ],
+            }
+        )
+
+
+@pytest.fixture
+def fake_extractor():
+    return FakeExtractor()

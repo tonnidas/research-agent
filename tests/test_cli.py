@@ -1,4 +1,4 @@
-from conftest import FakeEmbedder, FakeOpenAlex, FakeStore
+from conftest import FakeEmbedder, FakeExtractor, FakeOpenAlex, FakeStore
 from typer.testing import CliRunner
 
 from research_agent.cli import app
@@ -29,6 +29,7 @@ def test_init_builds_and_status_reports(tmp_path, monkeypatch, sample_pdf):
     monkeypatch.setattr(run_module.GraphStore, "connect", classmethod(lambda cls, c: store))
     monkeypatch.setattr(run_module, "embedder", lambda c: FakeEmbedder())
     monkeypatch.setattr(run_module, "OpenAlexClient", lambda mailto=None: FakeOpenAlex())
+    monkeypatch.setattr(run_module, "chat_model", lambda c, role: FakeExtractor())
     monkeypatch.chdir(tmp_path)
     (tmp_path / "corpus").mkdir()
     sample_pdf.rename(tmp_path / "corpus" / sample_pdf.name)
