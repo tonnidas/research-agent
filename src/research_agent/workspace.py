@@ -54,6 +54,10 @@ class Workspace:
         return self.state_dir / "cache" / "chunks"
 
     @property
+    def metadata_dir(self) -> Path:
+        return self.state_dir / "cache" / "metadata"
+
+    @property
     def is_initialized(self) -> bool:
         return self.config_path.exists()
 

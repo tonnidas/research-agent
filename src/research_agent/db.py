@@ -102,6 +102,13 @@ class GraphStore:
             dim=dim,
         )
 
+    def ensure_graph_constraints(self) -> None:
+        for label in ("Paper", "Researcher", "Institution"):
+            name = f"{label.lower()}_id"
+            self._run(
+                f"CREATE CONSTRAINT {name} IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE"
+            )
+
     def drop_embeddings(self) -> None:
         """Remove all chunks and the vector index, for a switch of embedding model."""
         self._run(f"DROP INDEX {VECTOR_INDEX} IF EXISTS")
@@ -140,8 +147,10 @@ class GraphStore:
                 pid=paper["id"],
             )
             tx.run(
-                "MERGE (p:Paper {id: $pid}) SET p.title = $title, p.file = $file, "
-                "p.num_pages = $pages",
+                # Keep the OpenAlex title once metadata has been found.
+                "MERGE (p:Paper {id: $pid}) SET p.parsed_title = $title, p.file = $file, "
+                "p.num_pages = $pages, p.title = CASE WHEN p.metadata_status = 'found' "
+                "THEN p.title ELSE $title END",
                 pid=paper["id"],
                 title=paper["title"],
                 file=paper["file"],
@@ -174,3 +183,92 @@ class GraphStore:
             vec=vector,
         )
         return [ChunkHit(**dict(r)) for r in records]
+
+    # Metadata -----------------------------------------------------------
+
+    def paper_metadata_status(self, paper_id: str) -> str | None:
+        records = self._run(
+            "MATCH (p:Paper {id: $pid}) RETURN p.metadata_status AS status", pid=paper_id
+        )
+        return records[0]["status"] if records else None
+
+    def write_metadata(self, paper_id: str, meta: dict | None) -> None:
+        """Replace a paper's metadata. meta is PaperMetadata.to_dict(), or None if not found."""
+
+        def work(tx):
+            tx.run("MATCH (p:Paper {id: $pid})<-[r:AUTHORED]-() DELETE r", pid=paper_id)
+            tx.run(
+                "MATCH ()-[aw:AFFILIATED_WITH]->() WHERE $pid IN aw.papers "
+                "SET aw.papers = [x IN aw.papers WHERE x <> $pid] "
+                "WITH aw WHERE size(aw.papers) = 0 DELETE aw",
+                pid=paper_id,
+            )
+            if meta is None:
+                tx.run(
+                    "MERGE (p:Paper {id: $pid}) SET p.metadata_status = 'not_found'",
+                    pid=paper_id,
+                )
+            else:
+                tx.run(
+                    "MERGE (p:Paper {id: $pid}) SET p.metadata_status = 'found', "
+                    "p.openalex_id = $oa, p.doi = $doi, p.year = $year, p.venue = $venue, "
+                    "p.title = $title, p.referenced_works = $refs, p.matched_by = $how",
+                    pid=paper_id,
+                    oa=meta["openalex_id"],
+                    doi=meta["doi"],
+                    year=meta["year"],
+                    venue=meta["venue"],
+                    title=meta["title"],
+                    refs=meta["referenced_works"],
+                    how=meta["matched_by"],
+                )
+                tx.run(
+                    "MATCH (p:Paper {id: $pid}) UNWIND $authors AS a "
+                    "MERGE (r:Researcher {id: a.id}) SET r.name = a.name, r.orcid = a.orcid "
+                    "CREATE (r)-[:AUTHORED {position: a.position}]->(p) "
+                    "WITH r, a UNWIND a.institutions AS i "
+                    "MERGE (inst:Institution {id: i.id}) SET inst.name = i.name, "
+                    "inst.country = i.country "
+                    "MERGE (r)-[aw:AFFILIATED_WITH]->(inst) "
+                    "SET aw.papers = [x IN coalesce(aw.papers, []) WHERE x <> $pid] + $pid",
+                    pid=paper_id,
+                    authors=meta["authors"],
+                )
+            # Drop researchers and institutions that no paper refers to any more.
+            tx.run("MATCH (r:Researcher) WHERE NOT (r)-[:AUTHORED]->() DETACH DELETE r")
+            tx.run("MATCH (i:Institution) WHERE NOT ()-[:AFFILIATED_WITH]->(i) DELETE i")
+
+        with self._driver.session(database=self._db) as session:
+            session.execute_write(work)
+
+    def set_citations(self, edges: list[tuple[str, str, str]]) -> None:
+        """Replace all CITES edges. Each edge is (citing paper, cited paper, how found)."""
+        rows = {}
+        for citing, cited, how in edges:
+            rows.setdefault((citing, cited), set()).add(how)
+        params = [
+            {"citing": a, "cited": b, "found_by": sorted(how)} for (a, b), how in rows.items()
+        ]
+
+        def work(tx):
+            tx.run("MATCH (:Paper)-[r:CITES]->(:Paper) DELETE r")
+            tx.run(
+                "UNWIND $rows AS row MATCH (a:Paper {id: row.citing}), (b:Paper {id: row.cited}) "
+                "CREATE (a)-[:CITES {found_by: row.found_by}]->(b)",
+                rows=params,
+            )
+
+        with self._driver.session(database=self._db) as session:
+            session.execute_write(work)
+
+    def graph_counts(self) -> dict[str, int]:
+        query = (
+            "CALL () { MATCH (n:Paper) RETURN count(n) AS papers } "
+            "CALL () { MATCH (n:Researcher) RETURN count(n) AS researchers } "
+            "CALL () { MATCH (n:Institution) RETURN count(n) AS institutions } "
+            "CALL () { MATCH (n:Chunk) RETURN count(n) AS chunks } "
+            "CALL () { MATCH ()-[r:AUTHORED]->() RETURN count(r) AS authored } "
+            "CALL () { MATCH ()-[r:CITES]->() RETURN count(r) AS cites } "
+            "RETURN papers, researchers, institutions, chunks, authored, cites"
+        )
+        return dict(self._run(query)[0])

@@ -6,10 +6,11 @@ questions that span many papers. Every answer cites the passages it used and
 shows the graph path behind it, or says the corpus does not support an
 answer.
 
-**Status:** in development. Working so far (M0 to M3 in [spec.md](spec.md)):
-`doctor`; `init` and `status` for the parse, chunk, and embed stages; `ask`
-with vector retrieval and cited answers; and `eval` for the vector strategy.
-Other commands and strategies print which milestone adds them.
+**Status:** in development. Working so far (M0 to M4 in [spec.md](spec.md)):
+`doctor`; `init` and `status` for the parse, chunk, embed, and metadata
+stages; `ask` with vector retrieval and cited answers; and `eval` for the
+vector strategy. Other commands and strategies print which milestone adds
+them.
 
 ## How It Works
 
@@ -108,6 +109,23 @@ python /path/to/research_agent/research_agent.py chat     # interactive session
 | `export` | Export the graph to CSV or GraphML. |
 | `serve` | Start the local FastAPI service on `127.0.0.1:8000`. |
 | `ui` | Start the Streamlit app, or `--app gradio` for the chat demo. |
+
+### Browsing the Graph
+
+Open the Neo4j console at <http://127.0.0.1:7474> (user `neo4j`, password from
+`.env`). For example, who authored which papers:
+
+```cypher
+MATCH (r:Researcher)-[a:AUTHORED]->(p:Paper)
+WITH p, r, a ORDER BY a.position
+RETURN p.title, p.year, p.venue, collect(r.name) AS authors
+```
+
+Citations between papers in the corpus:
+
+```cypher
+MATCH (a:Paper)-[c:CITES]->(b:Paper) RETURN a.title, b.title, c.found_by
+```
 
 Full command reference, data model, and evaluation plan: [spec.md](spec.md).
 

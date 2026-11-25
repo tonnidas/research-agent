@@ -327,7 +327,8 @@ From metadata (deterministic, also serves as gold labels):
 
 - `(Researcher)-[:AUTHORED]->(Paper)`
 - `(Researcher)-[:AFFILIATED_WITH]->(Institution)`
-- `(Paper)-[:CITES]->(Paper)` (only when both papers are in the corpus)
+- `(Paper)-[:CITES {found_by}]->(Paper)` (only when both papers are in the
+  corpus)
 
 From LLM extraction:
 
@@ -388,9 +389,20 @@ parse -> chunk -> embed -> metadata -> extract -> resolve -> index
   `references` (not chunked), `appendix`, and `page` (fallback).
 - **embed**: batch-embed chunks with the configured model. Store vectors on
   `Chunk` nodes.
-- **metadata**: query OpenAlex by arXiv ID, DOI, or title. Write Paper,
-  Researcher, Institution, `AUTHORED`, `AFFILIATED_WITH`, `CITES`. Cache
-  responses.
+- **metadata**: look up the paper in OpenAlex by its arXiv DOI
+  (`10.48550/arXiv.<id>`), falling back to a title search that only accepts a
+  result with title similarity of at least 0.9. Write Paper properties (year,
+  venue, DOI, OpenAlex ID), Researcher, Institution, `AUTHORED {position}`,
+  and `AFFILIATED_WITH {papers}`. Not-found papers are marked
+  `metadata_status: 'not_found'` and still count as built. The raw OpenAlex
+  response is cached, so parser changes do not refetch; `--stage metadata`
+  does. Rate-limit and server errors are retried 3 times with backoff.
+- **citations** (after all papers): rebuild every `CITES` edge between corpus
+  papers. An edge is found either by OpenAlex `referenced_works` or by the
+  cited paper's title appearing in the citing paper's reference list.
+  OpenAlex often links a reference to a different version of a paper
+  (preprint vs. proceedings), so the title match finds edges it misses. Each
+  edge records `found_by`.
 - **extract**: run schema-constrained extraction on chunks from the Abstract,
   Method, and Experiments sections (configurable). The prompt includes the
   allowed node and relationship types and asks for JSON that a Pydantic model
@@ -494,6 +506,7 @@ models:
 
 ollama:    { base_url: http://127.0.0.1:11434 }
 retrieval: { top_k: 8 }
+metadata:  { enabled: true, mailto: null }   # mailto: optional contact email for OpenAlex
 anthropic: { api_key_env: ANTHROPIC_API_KEY }
 openai:    { api_key_env: OPENAI_API_KEY }
 ```

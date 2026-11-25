@@ -120,7 +120,14 @@ def init(
         console.print("[red]Failed:[/red]")
         for key, message in report.failed:
             console.print(f"- {key}: {message}")
-    console.print("[dim]Graph stages (metadata, extraction) start in M4.[/dim]")
+    if report.graph:
+        g = report.graph
+        console.print(
+            f"Graph: {g['papers']} papers, {g['researchers']} researchers, "
+            f"{g['institutions']} institutions, {g['chunks']} chunks, "
+            f"{g['authored']} AUTHORED, {g['cites']} CITES"
+        )
+    console.print("[dim]LLM extraction (methods, datasets, problems) starts in M5.[/dim]")
     if report.failed:
         raise typer.Exit(code=1)
 

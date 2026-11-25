@@ -60,6 +60,12 @@ class Chunking(_Strict):
     overlap_tokens: int = Field(50, ge=0)
 
 
+class Metadata(_Strict):
+    enabled: bool = True
+    # Contact email sent to OpenAlex for its faster "polite pool". Optional.
+    mailto: str | None = None
+
+
 class Retrieval(_Strict):
     top_k: int = Field(8, gt=0)
 
@@ -76,6 +82,7 @@ class Config(_Strict):
     )
     chunking: Chunking = Field(default_factory=Chunking)
     retrieval: Retrieval = Field(default_factory=Retrieval)
+    metadata: Metadata = Field(default_factory=Metadata)
 
     def api_key_env(self, provider: Provider) -> str | None:
         if provider in HOSTED_PROVIDERS:

@@ -8,8 +8,8 @@ from research_agent.db import EmbeddingMeta
 from research_agent.pipeline.run import BuildError, build, paper_statuses
 from research_agent.workspace import Manifest, Workspace
 
-ALL = {"parse": 2, "chunk": 2, "embed": 2}
-NONE = {"parse": 0, "chunk": 0, "embed": 0}
+ALL = {"parse": 2, "chunk": 2, "embed": 2, "metadata": 2}
+NONE = {"parse": 0, "chunk": 0, "embed": 0, "metadata": 0}
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def ws(tmp_path):
 
 
 @pytest.fixture
-def run(fake_store, fake_embedder):
+def run(fake_store, fake_embedder, fake_openalex):
     def _run(ws, config=None, embedder=None, **kwargs):
         emb = embedder or fake_embedder
         return build(
@@ -31,6 +31,7 @@ def run(fake_store, fake_embedder):
             config or Config(),
             store_factory=lambda c: fake_store,
             embedder_factory=lambda c: emb,
+            metadata_client_factory=lambda c: fake_openalex,
             **kwargs,
         )
 
@@ -56,19 +57,19 @@ def test_chunk_config_change_reruns_chunk_and_embed(ws, run):
     run(ws)
     config = Config()
     config.chunking.target_tokens = 120
-    assert run(ws, config).ran == {"parse": 0, "chunk": 2, "embed": 2}
+    assert run(ws, config).ran == {"parse": 0, "chunk": 2, "embed": 2, "metadata": 0}
 
 
 def test_forced_stage_reruns_downstream(ws, run):
     run(ws)
     assert run(ws, stage="parse").ran == ALL
-    assert run(ws, stage="embed").ran == {"parse": 0, "chunk": 0, "embed": 2}
+    assert run(ws, stage="embed").ran == {"parse": 0, "chunk": 0, "embed": 2, "metadata": 2}
 
 
 def test_lost_neo4j_data_is_re_embedded(ws, run, fake_store):
     run(ws)
     fake_store.chunks.pop("2006.04131")
-    assert run(ws).ran == {"parse": 0, "chunk": 0, "embed": 1}
+    assert run(ws).ran == {"parse": 0, "chunk": 0, "embed": 1, "metadata": 0}
 
 
 def test_changed_file_is_rebuilt(ws, run):
@@ -76,7 +77,7 @@ def test_changed_file_is_rebuilt(ws, run):
     pages = paper_pages()
     pages[0].append(("A new paragraph about edge dropping.", 10))
     make_pdf(ws.corpus_dir / "2006.04131.pdf", pages)
-    assert run(ws).ran == {"parse": 1, "chunk": 1, "embed": 1}
+    assert run(ws).ran == {"parse": 1, "chunk": 1, "embed": 1, "metadata": 1}
 
 
 def test_embedding_model_change_is_refused(ws, run):
@@ -93,7 +94,7 @@ def test_embedding_model_change_with_full_reembed(ws, run, fake_store):
     run(ws)
     other = FakeEmbedder("fake/other", dim=8)
     report = run(ws, embedder=other, stage="embed")
-    assert report.ran == {"parse": 0, "chunk": 0, "embed": 2}
+    assert report.ran == {"parse": 0, "chunk": 0, "embed": 2, "metadata": 2}
     assert fake_store.dropped == 1
     assert fake_store.meta == EmbeddingMeta("fake/other", 8)
 
@@ -105,7 +106,13 @@ def test_unreachable_store_stops_build(ws):
         raise StoreError("cannot connect")
 
     with pytest.raises(BuildError, match="cannot connect"):
-        build(ws, Config(), store_factory=broken, embedder_factory=lambda c: FakeEmbedder())
+        build(
+            ws,
+            Config(),
+            store_factory=broken,
+            embedder_factory=lambda c: FakeEmbedder(),
+            metadata_client_factory=lambda c: None,
+        )
     # Parse and chunk for the first file were saved before the stop.
     manifest = Manifest.load(ws.manifest_path)
     assert sorted(manifest.papers["corpus/2006.04131.pdf"]["stages"]) == ["chunk", "parse"]
@@ -121,7 +128,7 @@ def test_bad_pdf_is_recorded_and_others_continue(ws, run):
 
 
 def test_limit_and_rebuild(ws, run):
-    assert run(ws, limit=1).ran == {"parse": 1, "chunk": 1, "embed": 1}
+    assert run(ws, limit=1).ran == {"parse": 1, "chunk": 1, "embed": 1, "metadata": 1}
     assert run(ws, rebuild=True).ran == ALL
 
 
@@ -151,12 +158,12 @@ def test_interrupted_build_resumes(ws, run, monkeypatch):
     manifest = Manifest.load(ws.manifest_path)
     stages = {k: sorted(v["stages"]) for k, v in manifest.papers.items()}
     assert stages == {
-        "corpus/2006.04131.pdf": ["chunk", "embed", "parse"],
+        "corpus/2006.04131.pdf": ["chunk", "embed", "metadata", "parse"],
         "corpus/2010.13902.pdf": ["parse"],
     }
 
     monkeypatch.setattr(run_module, "chunk_paper", real)
-    assert run(ws).ran == {"parse": 0, "chunk": 1, "embed": 1}
+    assert run(ws).ran == {"parse": 0, "chunk": 1, "embed": 1, "metadata": 1}
 
 
 def test_unknown_stage(ws, run):
@@ -166,3 +173,70 @@ def test_unknown_stage(ws, run):
 
 def test_fake_store_is_fresh_per_test():
     assert FakeStore().meta is None
+
+
+def test_metadata_cached_and_rewritten_without_refetch(ws, run, fake_store, fake_openalex):
+    report = run(ws)
+    assert sorted(fake_openalex.lookups) == ["2006.04131", "2010.13902"]
+    assert report.graph["researchers"] == 1 and report.graph["authored"] == 2
+    assert (ws.metadata_dir / "2006.04131.json").exists()
+
+    # Neo4j lost the metadata: it is rewritten from the cache, not fetched again.
+    fake_store.metadata.pop("2006.04131")
+    assert run(ws).ran["metadata"] == 1
+    assert len(fake_openalex.lookups) == 2
+
+    # Forcing the stage fetches again.
+    run(ws, stage="metadata")
+    assert len(fake_openalex.lookups) == 4
+
+
+def test_metadata_not_found_is_recorded(ws, fake_store, fake_embedder):
+    from conftest import FakeOpenAlex
+
+    oa = FakeOpenAlex(not_found={"2006.04131"})
+    build(
+        ws,
+        Config(),
+        store_factory=lambda c: fake_store,
+        embedder_factory=lambda c: fake_embedder,
+        metadata_client_factory=lambda c: oa,
+    )
+    assert fake_store.paper_metadata_status("2006.04131") == "not_found"
+    assert fake_store.paper_metadata_status("2010.13902") == "found"
+    assert all(s.state == "built" for s in paper_statuses(ws, Config()))
+
+
+def test_metadata_disabled(ws, run, fake_openalex):
+    config = Config()
+    config.metadata.enabled = False
+    report = build(
+        ws,
+        config,
+        store_factory=lambda c: FakeStore(),
+        embedder_factory=lambda c: FakeEmbedder(),
+        metadata_client_factory=lambda c: fake_openalex,
+    )
+    assert report.ran["metadata"] == 0 and report.skipped["metadata"] == 2
+    assert fake_openalex.lookups == []
+    assert all(s.state == "built" for s in paper_statuses(ws, config))
+
+
+def test_citations_found_from_reference_titles(tmp_path, fake_store, fake_embedder, fake_openalex):
+    ws = Workspace(tmp_path)
+    ws.corpus_dir.mkdir()
+    cited = paper_pages()
+    cited[0][0] = ("Adaptive Views for Graph Contrastive Learning", 17)
+    citing = paper_pages()
+    citing[2][-1] = ("[1] B. Author. Adaptive views for graph contrastive learning. 2021.", 10)
+    make_pdf(ws.corpus_dir / "2101.00001.pdf", cited)
+    make_pdf(ws.corpus_dir / "2101.00002.pdf", citing)
+    report = build(
+        ws,
+        Config(),
+        store_factory=lambda c: fake_store,
+        embedder_factory=lambda c: fake_embedder,
+        metadata_client_factory=lambda c: fake_openalex,
+    )
+    assert report.citations == 1
+    assert fake_store.citations == [("2101.00002", "2101.00001", "reference_title")]

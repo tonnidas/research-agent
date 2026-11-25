@@ -13,9 +13,16 @@ from ..db import EmbeddingMeta, GraphStore, StoreError
 from ..models import Embedder, ModelError, embedder, model_id
 from ..workspace import Manifest, Workspace, cache_name, file_sha256, write_json_atomic
 from .chunk import CHUNKER_VERSION, chunk_paper
+from .metadata import (
+    METADATA_VERSION,
+    OpenAlexClient,
+    find_citations,
+    parse_work,
+    references_text,
+)
 from .parse import PARSER_VERSION, ParsedPaper, parse_pdf
 
-STAGES = ("parse", "chunk", "embed")
+STAGES = ("parse", "chunk", "embed", "metadata")
 # Bump when the stored chunk properties or embedding input change.
 EMBED_VERSION = 1
 
@@ -30,6 +37,8 @@ class BuildReport:
     skipped: dict[str, int] = field(default_factory=lambda: dict.fromkeys(STAGES, 0))
     failed: list[tuple[str, str]] = field(default_factory=list)
     files: int = 0
+    citations: int | None = None
+    graph: dict[str, int] = field(default_factory=dict)
 
 
 def _now() -> str:
@@ -43,7 +52,8 @@ def _fingerprints(sha256: str, config: Config) -> dict[str, str]:
         f"{parse_fp}|chunker={CHUNKER_VERSION}|target={c.target_tokens}|overlap={c.overlap_tokens}"
     )
     embed_fp = f"{chunk_fp}|embed={EMBED_VERSION}|model={model_id(config.models.embeddings)}"
-    return {"parse": parse_fp, "chunk": chunk_fp, "embed": embed_fp}
+    metadata_fp = f"{parse_fp}|metadata={METADATA_VERSION}"
+    return {"parse": parse_fp, "chunk": chunk_fp, "embed": embed_fp, "metadata": metadata_fp}
 
 
 class _EmbedResources:
@@ -79,6 +89,7 @@ class _EmbedResources:
                     )
                 self.store.drop_embeddings()
             self.store.ensure_schema(current)
+            self.store.ensure_graph_constraints()
         return self.store, self.embedder
 
     def close(self) -> None:
@@ -103,6 +114,7 @@ def build(
     on_file: Callable[[str], None] | None = None,
     store_factory: Callable[[Config], GraphStore] | None = None,
     embedder_factory: Callable[[Config], Embedder] | None = None,
+    metadata_client_factory: Callable[[Config], OpenAlexClient] | None = None,
 ) -> BuildReport:
     if stage is not None and stage not in STAGES:
         raise ValueError(f"unknown stage '{stage}'; choose from: {', '.join(STAGES)}")
@@ -125,15 +137,63 @@ def build(
         embedder_factory or embedder,
         reset_allowed="embed" in forced and limit is None,
     )
+    openalex = None
+    if config.metadata.enabled:
+        factory = metadata_client_factory or (lambda c: OpenAlexClient(c.metadata.mailto))
+        openalex = factory(config)
     try:
         for path in files:
-            _build_one(ws, config, manifest, path, forced, present, resources, report, on_file)
+            _build_one(
+                ws, config, manifest, path, forced, present, resources, openalex, report, on_file
+            )
+        if resources.store is not None:
+            if openalex is not None:
+                edges = find_citations(_citation_inputs(ws, manifest, present))
+                resources.store.set_citations(sorted(edges))
+                report.citations = len({(a, b) for a, b, _ in edges})
+            report.graph = resources.store.graph_counts()
     finally:
         resources.close()
+        if openalex is not None:
+            openalex.close()
     return report
 
 
-def _build_one(ws, config, manifest, path, forced, present, resources, report, on_file) -> None:
+def _citation_inputs(ws: Workspace, manifest: Manifest, present: set[str]) -> dict[str, dict]:
+    papers = {}
+    for key in present:
+        entry = manifest.papers.get(key) or {}
+        pid = entry.get("paper_id")
+        if not pid or entry.get("error"):
+            continue
+        meta = _cached_metadata(_read_metadata_cache(ws, pid) or {}) or {}
+        parsed_path = ws.parsed_dir / cache_name(pid)
+        refs = ""
+        if parsed_path.exists():
+            refs = references_text(ParsedPaper.from_dict(json.loads(parsed_path.read_text())))
+        papers[pid] = {
+            "openalex_id": meta.get("openalex_id"),
+            "referenced_works": meta.get("referenced_works", []),
+            "title": meta.get("title") or entry.get("stats", {}).get("title", ""),
+            "references_text": refs,
+        }
+    return papers
+
+
+def _cached_metadata(cached: dict) -> dict | None:
+    if not cached.get("work"):
+        return None
+    return parse_work(cached["work"], cached["matched_by"]).to_dict()
+
+
+def _read_metadata_cache(ws: Workspace, paper_id: str) -> dict | None:
+    path = ws.metadata_dir / cache_name(paper_id)
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def _build_one(
+    ws, config, manifest, path, forced, present, resources, openalex, report, on_file
+) -> None:
     key = ws.rel(path)
     if on_file:
         on_file(key)
@@ -201,6 +261,33 @@ def _build_one(ws, config, manifest, path, forced, present, resources, report, o
         else:
             report.skipped["embed"] += 1
 
+        current_stage = "metadata"
+        cache_path = ws.metadata_dir / cache_name(pid)
+        if openalex is None:
+            report.skipped["metadata"] += 1
+        elif (
+            "metadata" in forced
+            or not _is_done(entry, "metadata", fps["metadata"], cache_path)
+            or store.paper_metadata_status(pid) is None
+        ):
+            # The cache holds the raw OpenAlex response, so parsing changes need no refetch.
+            cached = None if "metadata" in forced else _read_metadata_cache(ws, pid)
+            if cached is None or "work" not in cached:
+                if parsed is None:
+                    parsed = ParsedPaper.from_dict(json.loads(parsed_path.read_text()))
+                found = openalex.find_work(parsed)
+                cached = {"work": found[0], "matched_by": found[1]} if found else {"work": None}
+                write_json_atomic(cache_path, cached)
+            meta = _cached_metadata(cached)
+            store.write_metadata(pid, meta)
+            entry["stages"]["metadata"] = {"fingerprint": fps["metadata"], "completed_at": _now()}
+            entry["stats"]["openalex"] = meta["openalex_id"] if meta else None
+            if meta:
+                entry["stats"]["authors"] = len(meta["authors"])
+            report.ran["metadata"] += 1
+        else:
+            report.skipped["metadata"] += 1
+
         entry["error"] = None
         manifest.save()
     except BuildError:
@@ -246,7 +333,8 @@ def paper_statuses(ws: Workspace, config: Config) -> list[PaperStatus]:
             state, detail = "failed", entry["error"]
         else:
             fps = _fingerprints(file_sha256(present[key]), config)
-            done = all(entry["stages"].get(s, {}).get("fingerprint") == fps[s] for s in STAGES)
+            stages = [s for s in STAGES if s != "metadata" or config.metadata.enabled]
+            done = all(entry["stages"].get(s, {}).get("fingerprint") == fps[s] for s in stages)
             state, detail = ("built", "") if done else ("stale", "rerun init")
             if stats.get("used_page_fallback"):
                 detail = "no sections found; page-based chunks"

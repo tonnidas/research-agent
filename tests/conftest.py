@@ -96,6 +96,8 @@ class FakeStore:
         self.papers: dict[str, dict] = {}
         self.chunks: dict[str, list[tuple[dict, list[float]]]] = {}
         self.dropped = 0
+        self.metadata: dict[str, dict] = {}
+        self.citations: list = []
 
     def __enter__(self):
         return self
@@ -126,6 +128,33 @@ class FakeStore:
     def replace_paper_chunks(self, paper, chunks, vectors):
         self.papers[paper["id"]] = paper
         self.chunks[paper["id"]] = list(zip(chunks, vectors, strict=True))
+
+    # Metadata
+    def ensure_graph_constraints(self):
+        pass
+
+    def paper_metadata_status(self, paper_id):
+        return self.metadata.get(paper_id, {}).get("status")
+
+    def write_metadata(self, paper_id, meta):
+        self.metadata[paper_id] = {"status": "found" if meta else "not_found", "meta": meta}
+
+    def set_citations(self, edges):
+        self.citations = list(edges)
+
+    def graph_counts(self):
+        found = [m["meta"] for m in self.metadata.values() if m["meta"]]
+        researchers = {a["id"] for m in found for a in m["authors"]}
+        return {
+            "papers": len(self.papers),
+            "researchers": len(researchers),
+            "institutions": len(
+                {i["id"] for m in found for a in m["authors"] for i in a["institutions"]}
+            ),
+            "chunks": sum(len(v) for v in self.chunks.values()),
+            "authored": sum(len(m["authors"]) for m in found),
+            "cites": len({(a, b) for a, b, _ in self.citations}),
+        }
 
     def vector_search(self, vector, k):
         scored = []
@@ -172,3 +201,45 @@ def fake_store():
 @pytest.fixture
 def fake_embedder():
     return FakeEmbedder()
+
+
+class FakeOpenAlex:
+    """Returns one made-up author per paper; counts lookups."""
+
+    def __init__(self, not_found: set[str] = frozenset()):
+        self.lookups: list[str] = []
+        self.not_found = not_found
+
+    def find_work(self, paper):
+        self.lookups.append(paper.paper_id)
+        if paper.paper_id in self.not_found:
+            return None
+        work = {
+            "id": f"https://openalex.org/W{abs(hash(paper.paper_id)) % 10**8}",
+            "doi": None,
+            "title": paper.title,
+            "publication_year": 2020,
+            "primary_location": {"source": {"display_name": "Test Venue"}},
+            "authorships": [
+                {
+                    "author": {"id": "https://openalex.org/A1", "display_name": "Jane Doe"},
+                    "institutions": [
+                        {
+                            "id": "https://openalex.org/I1",
+                            "display_name": "Example U",
+                            "country_code": "US",
+                        }
+                    ],
+                }
+            ],
+            "referenced_works": [],
+        }
+        return work, "arxiv_doi"
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def fake_openalex():
+    return FakeOpenAlex()
