@@ -9,11 +9,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import Config
+from ..db import EmbeddingMeta, GraphStore, StoreError
+from ..models import Embedder, ModelError, embedder, model_id
 from ..workspace import Manifest, Workspace, cache_name, file_sha256, write_json_atomic
 from .chunk import CHUNKER_VERSION, chunk_paper
 from .parse import PARSER_VERSION, ParsedPaper, parse_pdf
 
-STAGES = ("parse", "chunk")
+STAGES = ("parse", "chunk", "embed")
+# Bump when the stored chunk properties or embedding input change.
+EMBED_VERSION = 1
+
+
+class BuildError(Exception):
+    """Stops the whole build (for example Neo4j or the embedding model is unreachable)."""
 
 
 @dataclass
@@ -34,7 +42,50 @@ def _fingerprints(sha256: str, config: Config) -> dict[str, str]:
     chunk_fp = (
         f"{parse_fp}|chunker={CHUNKER_VERSION}|target={c.target_tokens}|overlap={c.overlap_tokens}"
     )
-    return {"parse": parse_fp, "chunk": chunk_fp}
+    embed_fp = f"{chunk_fp}|embed={EMBED_VERSION}|model={model_id(config.models.embeddings)}"
+    return {"parse": parse_fp, "chunk": chunk_fp, "embed": embed_fp}
+
+
+class _EmbedResources:
+    """Neo4j and embedding clients, opened on first use and checked for model changes."""
+
+    def __init__(self, config, store_factory, embedder_factory, reset_allowed: bool):
+        self._config = config
+        self._store_factory = store_factory
+        self._embedder_factory = embedder_factory
+        self._reset_allowed = reset_allowed
+        self.store: GraphStore | None = None
+        self.embedder: Embedder | None = None
+        self.wrote = False
+
+    def open(self) -> tuple[GraphStore, Embedder]:
+        if self.store is None:
+            try:
+                self.embedder = self._embedder_factory(self._config)
+                current = EmbeddingMeta(self.embedder.id, self.embedder.dimension())
+                self.store = self._store_factory(self._config)
+            except (StoreError, ModelError) as e:
+                raise BuildError(str(e)) from e
+            except Exception as e:  # e.g. Ollama unreachable
+                raise BuildError(f"embedding model unavailable: {type(e).__name__}: {e}") from e
+            existing = self.store.embedding_meta()
+            if existing and existing != current:
+                if not self._reset_allowed:
+                    raise BuildError(
+                        f"the index was built with {existing.model} ({existing.dimension} dims) "
+                        f"but config uses {current.model} ({current.dimension} dims). "
+                        "Vectors from different models cannot be mixed; "
+                        "run init --stage embed to re-embed every paper."
+                    )
+                self.store.drop_embeddings()
+            self.store.ensure_schema(current)
+        return self.store, self.embedder
+
+    def close(self) -> None:
+        if self.store is not None:
+            if self.wrote:
+                self.store.await_index()
+            self.store.close()
 
 
 def _is_done(entry: dict, stage: str, fingerprint: str, cache: Path) -> bool:
@@ -50,6 +101,8 @@ def build(
     stage: str | None = None,
     limit: int | None = None,
     on_file: Callable[[str], None] | None = None,
+    store_factory: Callable[[Config], GraphStore] | None = None,
+    embedder_factory: Callable[[Config], Embedder] | None = None,
 ) -> BuildReport:
     if stage is not None and stage not in STAGES:
         raise ValueError(f"unknown stage '{stage}'; choose from: {', '.join(STAGES)}")
@@ -65,60 +118,98 @@ def build(
         files = files[:limit]
     report = BuildReport(files=len(files))
     present = {ws.rel(p) for p in ws.corpus_files()}
-
-    for path in files:
-        key = ws.rel(path)
-        if on_file:
-            on_file(key)
-        current_stage = "parse"
-        try:
-            sha = file_sha256(path)
-            entry = manifest.entry(key, sha)
-            fps = _fingerprints(sha, config)
-            parsed: ParsedPaper | None = None
-
-            parsed_path = ws.parsed_dir / cache_name(entry["paper_id"] or "none")
-            if "parse" in forced or not _is_done(entry, "parse", fps["parse"], parsed_path):
-                parsed = parse_pdf(path, sha, key)
-                _check_unique_id(manifest, key, parsed.paper_id, present)
-                entry["paper_id"] = parsed.paper_id
-                parsed_path = ws.parsed_dir / cache_name(parsed.paper_id)
-                write_json_atomic(parsed_path, parsed.to_dict())
-                entry["stages"]["parse"] = {"fingerprint": fps["parse"], "completed_at": _now()}
-                entry["stats"].update(
-                    title=parsed.title,
-                    pages=parsed.num_pages,
-                    sections=len(parsed.sections),
-                    used_page_fallback=parsed.used_page_fallback,
-                )
-                manifest.save()
-                report.ran["parse"] += 1
-            else:
-                report.skipped["parse"] += 1
-
-            current_stage = "chunk"
-            chunks_path = ws.chunks_dir / cache_name(entry["paper_id"])
-            if "chunk" in forced or not _is_done(entry, "chunk", fps["chunk"], chunks_path):
-                if parsed is None:
-                    parsed = ParsedPaper.from_dict(json.loads(parsed_path.read_text()))
-                chunks = chunk_paper(
-                    parsed, config.chunking.target_tokens, config.chunking.overlap_tokens
-                )
-                write_json_atomic(chunks_path, [c.to_dict() for c in chunks])
-                entry["stages"]["chunk"] = {"fingerprint": fps["chunk"], "completed_at": _now()}
-                entry["stats"]["chunks"] = len(chunks)
-                report.ran["chunk"] += 1
-            else:
-                report.skipped["chunk"] += 1
-
-            entry["error"] = None
-            manifest.save()
-        except Exception as e:  # one bad PDF must not stop the build
-            message = f"{current_stage}: {type(e).__name__}: {e}"
-            manifest.papers.setdefault(key, {"stages": {}, "stats": {}})["error"] = message
-            manifest.save()
-            report.failed.append((key, message))
+    # Re-embedding with a new model is allowed only when every paper is re-embedded.
+    resources = _EmbedResources(
+        config,
+        store_factory or GraphStore.connect,
+        embedder_factory or embedder,
+        reset_allowed="embed" in forced and limit is None,
+    )
+    try:
+        for path in files:
+            _build_one(ws, config, manifest, path, forced, present, resources, report, on_file)
+    finally:
+        resources.close()
     return report
+
+
+def _build_one(ws, config, manifest, path, forced, present, resources, report, on_file) -> None:
+    key = ws.rel(path)
+    if on_file:
+        on_file(key)
+    current_stage = "parse"
+    try:
+        sha = file_sha256(path)
+        entry = manifest.entry(key, sha)
+        fps = _fingerprints(sha, config)
+        parsed: ParsedPaper | None = None
+
+        parsed_path = ws.parsed_dir / cache_name(entry["paper_id"] or "none")
+        if "parse" in forced or not _is_done(entry, "parse", fps["parse"], parsed_path):
+            parsed = parse_pdf(path, sha, key)
+            _check_unique_id(manifest, key, parsed.paper_id, present)
+            entry["paper_id"] = parsed.paper_id
+            parsed_path = ws.parsed_dir / cache_name(parsed.paper_id)
+            write_json_atomic(parsed_path, parsed.to_dict())
+            entry["stages"]["parse"] = {"fingerprint": fps["parse"], "completed_at": _now()}
+            entry["stats"].update(
+                title=parsed.title,
+                pages=parsed.num_pages,
+                sections=len(parsed.sections),
+                used_page_fallback=parsed.used_page_fallback,
+            )
+            manifest.save()
+            report.ran["parse"] += 1
+        else:
+            report.skipped["parse"] += 1
+
+        current_stage = "chunk"
+        chunks_path = ws.chunks_dir / cache_name(entry["paper_id"])
+        if "chunk" in forced or not _is_done(entry, "chunk", fps["chunk"], chunks_path):
+            if parsed is None:
+                parsed = ParsedPaper.from_dict(json.loads(parsed_path.read_text()))
+            chunks = chunk_paper(
+                parsed, config.chunking.target_tokens, config.chunking.overlap_tokens
+            )
+            write_json_atomic(chunks_path, [c.to_dict() for c in chunks])
+            entry["stages"]["chunk"] = {"fingerprint": fps["chunk"], "completed_at": _now()}
+            entry["stats"]["chunks"] = len(chunks)
+            manifest.save()
+            report.ran["chunk"] += 1
+        else:
+            report.skipped["chunk"] += 1
+
+        current_stage = "embed"
+        store, emb = resources.open()
+        pid = entry["paper_id"]
+        done = _is_done(entry, "embed", fps["embed"], chunks_path) and (
+            store.paper_chunk_count(pid) == entry["stats"].get("chunks")
+        )
+        if "embed" in forced or not done:
+            chunks = json.loads(chunks_path.read_text())
+            vectors = emb.embed_documents([c["text"] for c in chunks])
+            paper = {
+                "id": pid,
+                "title": entry["stats"].get("title", ""),
+                "file": key,
+                "num_pages": entry["stats"].get("pages"),
+            }
+            store.replace_paper_chunks(paper, chunks, vectors)
+            resources.wrote = True
+            entry["stages"]["embed"] = {"fingerprint": fps["embed"], "completed_at": _now()}
+            report.ran["embed"] += 1
+        else:
+            report.skipped["embed"] += 1
+
+        entry["error"] = None
+        manifest.save()
+    except BuildError:
+        raise
+    except Exception as e:  # one bad PDF must not stop the build
+        message = f"{current_stage}: {type(e).__name__}: {e}"
+        manifest.papers.setdefault(key, {"stages": {}, "stats": {}})["error"] = message
+        manifest.save()
+        report.failed.append((key, message))
 
 
 def _check_unique_id(manifest: Manifest, key: str, paper_id: str, present: set[str]) -> None:

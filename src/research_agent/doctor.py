@@ -11,6 +11,8 @@ from neo4j import GraphDatabase
 from neo4j.exceptions import AuthError, Neo4jError, ServiceUnavailable
 
 from .config import HOSTED_PROVIDERS, Config
+from .db import GraphStore, StoreError
+from .models import model_id
 
 # Native vector indexes arrived in Neo4j 5.11.
 MIN_NEO4J_VERSION = (5, 11)
@@ -146,9 +148,34 @@ def check_api_keys(config: Config) -> list[CheckResult]:
     return results
 
 
+def check_embedding_index(
+    config: Config, store_factory: Callable = GraphStore.connect
+) -> CheckResult:
+    name = "Embedding index"
+    try:
+        with store_factory(config) as store:
+            meta = store.embedding_meta()
+    except StoreError as e:
+        return CheckResult(name, "skip", f"Neo4j unavailable ({e})")
+    if meta is None:
+        return CheckResult(name, "skip", "not built yet; run init")
+    configured = model_id(config.models.embeddings)
+    if meta.model != configured:
+        return _fail(
+            name,
+            f"built with {meta.model}, config uses {configured}",
+            "Re-embed every paper with the configured model: init --stage embed",
+        )
+    return _ok(name, f"{meta.model}, {meta.dimension} dims")
+
+
 def run_checks(config: Config) -> list[CheckResult]:
-    results = [check_neo4j(config)]
+    neo4j = check_neo4j(config)
+    results = [neo4j]
     results += check_ollama(config)
     results += check_api_keys(config)
-    results.append(CheckResult("Embedding index", "skip", "no index yet (built in M2)"))
+    if neo4j.status == "ok":
+        results.append(check_embedding_index(config))
+    else:
+        results.append(CheckResult("Embedding index", "skip", "needs Neo4j"))
     return results

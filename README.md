@@ -6,9 +6,10 @@ questions that span many papers. Every answer cites the passages it used and
 shows the graph path behind it, or says the corpus does not support an
 answer.
 
-**Status:** in development. Working so far: `doctor`, and `init` / `status`
-for the parse and chunk stages (M0 and M1 in [spec.md](spec.md)). Other
-commands print which milestone adds them.
+**Status:** in development. Working so far (M0 to M2 in [spec.md](spec.md)):
+`doctor`; `init` and `status` for the parse, chunk, and embed stages; and
+`ask` with vector retrieval and cited answers. Other commands and strategies
+print which milestone adds them.
 
 ## How It Works
 

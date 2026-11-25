@@ -276,6 +276,7 @@ research_agent/
 │   │   ├── state.py
 │   │   ├── nodes.py
 │   │   └── graph.py         # LangGraph workflow
+│   ├── answer.py            # answer generation, citation check, refusal
 │   ├── chat.py              # REPL, history rewriting, slash commands
 │   ├── explore.py           # terminal and HTML graph views
 │   ├── api/
@@ -475,19 +476,22 @@ rewrite -> classify -> plan -> retrieve -> check_evidence --ok--> answer
 
 ## 8. Model Layer
 
-One config section per role. `models.py` builds a LangChain chat model for the
-agent and answer roles (via `init_chat_model`), and the matching
-`neo4j-graphrag` LLM class where the library needs one.
+One config section per role. `models.py` maps each role's provider to a
+LangChain chat model class (`ChatOllama`, `ChatAnthropic`, `ChatOpenAI`) and
+builds the matching `neo4j-graphrag` LLM class where the library needs one.
+Hosted providers are optional extras: `pip install -e ".[anthropic]"` or
+`".[openai]"`.
 
 ```yaml
 models:
-  answer:     { provider: ollama,    model: gemma4:12b-mlx }
-  agent:      { provider: ollama,    model: gemma4:12b-mlx }
-  extractor:  { provider: ollama,    model: gemma4:12b-mlx }
+  answer:     { provider: ollama,    model: gemma4:12b-mlx, reasoning: false }
+  agent:      { provider: ollama,    model: gemma4:12b-mlx, reasoning: false }
+  extractor:  { provider: ollama,    model: gemma4:12b-mlx, reasoning: false }
   judge:      { provider: anthropic, model: <model-id> }
   embeddings: { provider: ollama,    model: nomic-embed-text }
 
-ollama:    { base_url: http://localhost:11434 }
+ollama:    { base_url: http://127.0.0.1:11434 }
+retrieval: { top_k: 8 }
 anthropic: { api_key_env: ANTHROPIC_API_KEY }
 openai:    { api_key_env: OPENAI_API_KEY }
 ```
@@ -496,8 +500,14 @@ openai:    { api_key_env: OPENAI_API_KEY }
 - API keys come from environment variables only, never from the config file.
 - Cloud subscriptions such as ChatGPT, Codex CLI, or Claude Code are not APIs
   this tool can call. Hosted providers need API keys.
+- `reasoning` turns a model's "thinking" mode on or off where the provider
+  supports it; omit it to keep the model default. LLM roles default to off,
+  since thinking adds latency without improving cited answers much.
+- Embedding models with task prefixes get them applied automatically
+  (`search_document: ` and `search_query: ` for `nomic-embed-text`).
 - Changing the embedding model requires re-embedding the corpus. `doctor`
-  and `init` detect the mismatch and refuse to mix vectors.
+  and `init` detect the mismatch and refuse to mix vectors; run
+  `init --stage embed` (without `--limit`) to re-embed every paper.
 - Every answer and eval run records the model IDs used.
 
 ## 9. Evaluation

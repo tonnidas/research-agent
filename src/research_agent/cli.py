@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 from pathlib import Path
 
 import typer
 from dotenv import load_dotenv
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
+from .answer import ask as answer_question
 from .config import ConfigError, load_config
+from .db import GraphStore, StoreError
 from .doctor import run_checks
-from .pipeline.run import STAGES, build, paper_statuses, section_kind_counts
+from .models import ModelError, chat_model, embedder, model_id
+from .pipeline.run import STAGES, BuildError, build, paper_statuses, section_kind_counts
+from .retrieval.evidence import pages
 from .workspace import Workspace, current_workspace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -85,15 +91,20 @@ def init(
         console.print("No PDFs in corpus/. Add some and run init again.")
         return
 
-    with console.status("Building...") as spinner:
-        report = build(
-            ws,
-            config,
-            rebuild=rebuild,
-            stage=stage,
-            limit=limit,
-            on_file=lambda key: spinner.update(f"Building {key}"),
-        )
+    try:
+        with console.status("Building...") as spinner:
+            report = build(
+                ws,
+                config,
+                rebuild=rebuild,
+                stage=stage,
+                limit=limit,
+                on_file=lambda key: spinner.update(f"Building {key}"),
+            )
+    except BuildError as e:
+        console.print(f"[red]Build stopped:[/red] {e}")
+        console.print("Progress so far is saved; fix the problem and run init again.")
+        raise typer.Exit(code=1) from e
 
     table = Table(show_header=True, header_style="bold")
     table.add_column("Stage")
@@ -107,7 +118,7 @@ def init(
         console.print("[red]Failed:[/red]")
         for key, message in report.failed:
             console.print(f"- {key}: {message}")
-    console.print("[dim]Embedding and graph stages start in M2.[/dim]")
+    console.print("[dim]Graph stages (metadata, extraction) start in M4.[/dim]")
     if report.failed:
         raise typer.Exit(code=1)
 
@@ -207,7 +218,64 @@ def ask(
     trace: bool = typer.Option(False, "--trace", help="Print the retrieval trace."),
 ) -> None:
     """Answer one question and exit."""
-    _not_implemented("M2")
+    if strategy in (Strategy.graph, Strategy.hybrid):
+        _not_implemented("graph retrieval is M7, hybrid is M8")
+    ws = current_workspace()
+    if not ws.is_initialized:
+        console.print("Not initialized. Run init from this folder first.")
+        raise typer.Exit(code=1)
+    config = _load_workspace_config(ws)
+    try:
+        with GraphStore.connect(config) as store, console.status("Thinking..."):
+            if store.embedding_meta() is None:
+                console.print("No embeddings yet. Run init first.")
+                raise typer.Exit(code=1)
+            result = answer_question(
+                question,
+                store=store,
+                emb=embedder(config),
+                llm=chat_model(config, "answer"),
+                llm_id=model_id(config.models.answer),
+                top_k=config.retrieval.top_k,
+                strategy=strategy.value,
+            )
+    except (StoreError, ModelError) as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from e
+
+    if as_json:
+        console.print_json(json.dumps(result.to_dict()))
+        return
+    _print_answer(result)
+    if trace:
+        console.print("\n[bold]Trace[/bold]")
+        console.print_json(json.dumps(result.trace))
+
+
+def _print_answer(result) -> None:
+    if result.refused:
+        console.print("[yellow]The corpus does not support an answer.[/yellow]")
+        if result.retrieved:
+            console.print("Closest passages:")
+            for h in result.retrieved[:3]:
+                console.print(
+                    f"- {h.paper_title} | {h.section_title} | {pages(h)} ({h.id})",
+                    markup=False,
+                )
+        return
+    console.print(result.answer, markup=False, highlight=False)
+    console.print()
+    for c in result.citations:
+        snippet = " ".join(c.text.split())[:200]
+        console.print(
+            f"[bold]{escape(f'[{c.number}]')}[/bold] {escape(c.paper_title)} | "
+            f"{escape(c.section_title)} | {c.pages}"
+            f" [dim]({c.chunk_id})[/dim]",
+            highlight=False,
+        )
+        console.print(f'    "{snippet}..."', style="dim", markup=False, highlight=False)
+    for w in result.warnings:
+        console.print(f"[yellow]Warning:[/yellow] {w}")
 
 
 @app.command()

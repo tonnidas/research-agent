@@ -19,14 +19,22 @@ class _Strict(BaseModel):
 class ModelRef(_Strict):
     provider: Provider
     model: str
+    # Reasoning ("thinking") for models that support it. None keeps the model default.
+    reasoning: bool | None = None
+
+
+def _llm(model: str = "gemma4:12b-mlx") -> ModelRef:
+    return ModelRef(provider="ollama", model=model, reasoning=False)
 
 
 class Models(_Strict):
-    answer: ModelRef = ModelRef(provider="ollama", model="gemma4:12b-mlx")
-    agent: ModelRef = ModelRef(provider="ollama", model="gemma4:12b-mlx")
-    extractor: ModelRef = ModelRef(provider="ollama", model="gemma4:12b-mlx")
-    judge: ModelRef = ModelRef(provider="ollama", model="gemma4:12b-mlx")
-    embeddings: ModelRef = ModelRef(provider="ollama", model="nomic-embed-text")
+    answer: ModelRef = Field(default_factory=_llm)
+    agent: ModelRef = Field(default_factory=_llm)
+    extractor: ModelRef = Field(default_factory=_llm)
+    judge: ModelRef = Field(default_factory=_llm)
+    embeddings: ModelRef = Field(
+        default_factory=lambda: ModelRef(provider="ollama", model="nomic-embed-text")
+    )
 
     def roles(self) -> dict[str, ModelRef]:
         return {name: getattr(self, name) for name in type(self).model_fields}
@@ -52,13 +60,22 @@ class Chunking(_Strict):
     overlap_tokens: int = Field(50, ge=0)
 
 
+class Retrieval(_Strict):
+    top_k: int = Field(8, gt=0)
+
+
 class Config(_Strict):
-    neo4j: Neo4jSettings = Neo4jSettings()
-    models: Models = Models()
-    ollama: OllamaSettings = OllamaSettings()
-    anthropic: HostedSettings = HostedSettings(api_key_env="ANTHROPIC_API_KEY")
-    openai: HostedSettings = HostedSettings(api_key_env="OPENAI_API_KEY")
-    chunking: Chunking = Chunking()
+    neo4j: Neo4jSettings = Field(default_factory=Neo4jSettings)
+    models: Models = Field(default_factory=Models)
+    ollama: OllamaSettings = Field(default_factory=OllamaSettings)
+    anthropic: HostedSettings = Field(
+        default_factory=lambda: HostedSettings(api_key_env="ANTHROPIC_API_KEY")
+    )
+    openai: HostedSettings = Field(
+        default_factory=lambda: HostedSettings(api_key_env="OPENAI_API_KEY")
+    )
+    chunking: Chunking = Field(default_factory=Chunking)
+    retrieval: Retrieval = Field(default_factory=Retrieval)
 
     def api_key_env(self, provider: Provider) -> str | None:
         if provider in HOSTED_PROVIDERS:

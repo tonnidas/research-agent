@@ -3,7 +3,13 @@ import pytest
 from neo4j.exceptions import AuthError, ServiceUnavailable
 
 from research_agent.config import Config, ModelRef
-from research_agent.doctor import check_api_keys, check_neo4j, check_ollama
+from research_agent.db import EmbeddingMeta, StoreError
+from research_agent.doctor import (
+    check_api_keys,
+    check_embedding_index,
+    check_neo4j,
+    check_ollama,
+)
 
 
 class FakeDriver:
@@ -107,3 +113,22 @@ def test_api_keys_only_for_used_providers(monkeypatch):
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     assert check_api_keys(config)[0].status == "ok"
+
+
+def test_embedding_index_states(fake_store):
+    config = Config()
+    assert check_embedding_index(config, lambda c: fake_store).status == "skip"
+    fake_store.meta = EmbeddingMeta("ollama/nomic-embed-text", 768)
+    result = check_embedding_index(config, lambda c: fake_store)
+    assert result.status == "ok" and "768" in result.detail
+    fake_store.meta = EmbeddingMeta("ollama/other", 1024)
+    result = check_embedding_index(config, lambda c: fake_store)
+    assert result.status == "fail"
+    assert "init --stage embed" in result.fix
+
+
+def test_embedding_index_without_neo4j():
+    def broken(config):
+        raise StoreError("down")
+
+    assert check_embedding_index(Config(), broken).status == "skip"

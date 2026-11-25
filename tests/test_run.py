@@ -1,11 +1,15 @@
 import json
 
 import pytest
-from conftest import make_pdf, paper_pages
+from conftest import FakeEmbedder, FakeStore, make_pdf, paper_pages
 
 from research_agent.config import Config
-from research_agent.pipeline.run import build, paper_statuses
+from research_agent.db import EmbeddingMeta
+from research_agent.pipeline.run import BuildError, build, paper_statuses
 from research_agent.workspace import Manifest, Workspace
+
+ALL = {"parse": 2, "chunk": 2, "embed": 2}
+NONE = {"parse": 0, "chunk": 0, "embed": 0}
 
 
 @pytest.fixture
@@ -18,68 +22,120 @@ def ws(tmp_path):
     return ws
 
 
-def test_first_build_then_skip(ws):
-    report = build(ws, Config())
-    assert report.ran == {"parse": 2, "chunk": 2}
+@pytest.fixture
+def run(fake_store, fake_embedder):
+    def _run(ws, config=None, embedder=None, **kwargs):
+        emb = embedder or fake_embedder
+        return build(
+            ws,
+            config or Config(),
+            store_factory=lambda c: fake_store,
+            embedder_factory=lambda c: emb,
+            **kwargs,
+        )
+
+    return _run
+
+
+def test_first_build_then_skip(ws, run, fake_store):
+    report = run(ws)
+    assert report.ran == ALL
     assert not report.failed
     chunks = json.loads((ws.chunks_dir / "2010.13902.json").read_text())
     assert chunks and chunks[0]["id"].startswith("2010.13902:")
+    assert fake_store.paper_chunk_count("2010.13902") == len(chunks)
+    assert fake_store.meta == EmbeddingMeta("fake/embedder", 16)
 
-    again = build(ws, Config())
-    assert again.ran == {"parse": 0, "chunk": 0}
-    assert again.skipped == {"parse": 2, "chunk": 2}
+    again = run(ws)
+    assert again.ran == NONE
+    assert again.skipped == ALL
     assert all(s.state == "built" for s in paper_statuses(ws, Config()))
 
 
-def test_chunk_config_change_reruns_only_chunk(ws):
-    build(ws, Config())
+def test_chunk_config_change_reruns_chunk_and_embed(ws, run):
+    run(ws)
     config = Config()
     config.chunking.target_tokens = 120
-    report = build(ws, config)
-    assert report.ran == {"parse": 0, "chunk": 2}
+    assert run(ws, config).ran == {"parse": 0, "chunk": 2, "embed": 2}
 
 
-def test_forced_stage_reruns_downstream(ws):
-    build(ws, Config())
-    report = build(ws, Config(), stage="parse")
-    assert report.ran == {"parse": 2, "chunk": 2}
+def test_forced_stage_reruns_downstream(ws, run):
+    run(ws)
+    assert run(ws, stage="parse").ran == ALL
+    assert run(ws, stage="embed").ran == {"parse": 0, "chunk": 0, "embed": 2}
 
 
-def test_changed_file_is_rebuilt(ws):
-    build(ws, Config())
+def test_lost_neo4j_data_is_re_embedded(ws, run, fake_store):
+    run(ws)
+    fake_store.chunks.pop("2006.04131")
+    assert run(ws).ran == {"parse": 0, "chunk": 0, "embed": 1}
+
+
+def test_changed_file_is_rebuilt(ws, run):
+    run(ws)
     pages = paper_pages()
     pages[0].append(("A new paragraph about edge dropping.", 10))
     make_pdf(ws.corpus_dir / "2006.04131.pdf", pages)
-    report = build(ws, Config())
-    assert report.ran == {"parse": 1, "chunk": 1}
+    assert run(ws).ran == {"parse": 1, "chunk": 1, "embed": 1}
 
 
-def test_bad_pdf_is_recorded_and_others_continue(ws):
+def test_embedding_model_change_is_refused(ws, run):
+    run(ws)
+    other = FakeEmbedder("fake/other", dim=8)
+    with pytest.raises(BuildError, match="cannot be mixed"):
+        run(ws, embedder=other)
+    # Partial re-embeds would mix models, so --limit also refuses.
+    with pytest.raises(BuildError):
+        run(ws, embedder=other, stage="embed", limit=1)
+
+
+def test_embedding_model_change_with_full_reembed(ws, run, fake_store):
+    run(ws)
+    other = FakeEmbedder("fake/other", dim=8)
+    report = run(ws, embedder=other, stage="embed")
+    assert report.ran == {"parse": 0, "chunk": 0, "embed": 2}
+    assert fake_store.dropped == 1
+    assert fake_store.meta == EmbeddingMeta("fake/other", 8)
+
+
+def test_unreachable_store_stops_build(ws):
+    from research_agent.db import StoreError
+
+    def broken(config):
+        raise StoreError("cannot connect")
+
+    with pytest.raises(BuildError, match="cannot connect"):
+        build(ws, Config(), store_factory=broken, embedder_factory=lambda c: FakeEmbedder())
+    # Parse and chunk for the first file were saved before the stop.
+    manifest = Manifest.load(ws.manifest_path)
+    assert sorted(manifest.papers["corpus/2006.04131.pdf"]["stages"]) == ["chunk", "parse"]
+
+
+def test_bad_pdf_is_recorded_and_others_continue(ws, run):
     (ws.corpus_dir / "broken.pdf").write_bytes(b"not a pdf")
-    report = build(ws, Config())
-    assert report.ran["chunk"] == 2
+    report = run(ws)
+    assert report.ran["embed"] == 2
     assert [key for key, _ in report.failed] == ["corpus/broken.pdf"]
     states = {s.key: s.state for s in paper_statuses(ws, Config())}
     assert states["corpus/broken.pdf"] == "failed"
 
 
-def test_limit_and_rebuild(ws):
-    assert build(ws, Config(), limit=1).ran == {"parse": 1, "chunk": 1}
-    report = build(ws, Config(), rebuild=True)
-    assert report.ran == {"parse": 2, "chunk": 2}
+def test_limit_and_rebuild(ws, run):
+    assert run(ws, limit=1).ran == {"parse": 1, "chunk": 1, "embed": 1}
+    assert run(ws, rebuild=True).ran == ALL
 
 
-def test_removed_file_shows_missing(ws):
-    build(ws, Config())
+def test_removed_file_shows_missing(ws, run):
+    run(ws)
     (ws.corpus_dir / "2006.04131.pdf").unlink()
     states = {s.key: s.state for s in paper_statuses(ws, Config())}
     assert states["corpus/2006.04131.pdf"] == "missing"
 
 
-def test_interrupted_build_resumes(ws, monkeypatch):
-    import research_agent.pipeline.run as run
+def test_interrupted_build_resumes(ws, run, monkeypatch):
+    import research_agent.pipeline.run as run_module
 
-    real = run.chunk_paper
+    real = run_module.chunk_paper
     calls = {"n": 0}
 
     def flaky(*args, **kwargs):
@@ -88,22 +144,25 @@ def test_interrupted_build_resumes(ws, monkeypatch):
             raise KeyboardInterrupt
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(run, "chunk_paper", flaky)
+    monkeypatch.setattr(run_module, "chunk_paper", flaky)
     with pytest.raises(KeyboardInterrupt):
-        build(ws, Config())
-    # The first file finished both stages; the second finished parse only.
+        run(ws)
+    # The first file finished every stage; the second finished parse only.
     manifest = Manifest.load(ws.manifest_path)
     stages = {k: sorted(v["stages"]) for k, v in manifest.papers.items()}
     assert stages == {
-        "corpus/2006.04131.pdf": ["chunk", "parse"],
+        "corpus/2006.04131.pdf": ["chunk", "embed", "parse"],
         "corpus/2010.13902.pdf": ["parse"],
     }
 
-    monkeypatch.setattr(run, "chunk_paper", real)
-    report = build(ws, Config())
-    assert report.ran == {"parse": 0, "chunk": 1}
+    monkeypatch.setattr(run_module, "chunk_paper", real)
+    assert run(ws).ran == {"parse": 0, "chunk": 1, "embed": 1}
 
 
-def test_unknown_stage(ws):
+def test_unknown_stage(ws, run):
     with pytest.raises(ValueError):
-        build(ws, Config(), stage="embed")
+        run(ws, stage="extract")
+
+
+def test_fake_store_is_fresh_per_test():
+    assert FakeStore().meta is None

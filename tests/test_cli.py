@@ -1,3 +1,4 @@
+from conftest import FakeEmbedder, FakeStore
 from typer.testing import CliRunner
 
 from research_agent.cli import app
@@ -22,6 +23,11 @@ def test_init_creates_state(tmp_path, monkeypatch):
 
 
 def test_init_builds_and_status_reports(tmp_path, monkeypatch, sample_pdf):
+    import research_agent.pipeline.run as run_module
+
+    store = FakeStore()
+    monkeypatch.setattr(run_module.GraphStore, "connect", classmethod(lambda cls, c: store))
+    monkeypatch.setattr(run_module, "embedder", lambda c: FakeEmbedder())
     monkeypatch.chdir(tmp_path)
     (tmp_path / "corpus").mkdir()
     sample_pdf.rename(tmp_path / "corpus" / sample_pdf.name)
@@ -40,7 +46,13 @@ def test_status_requires_init(tmp_path, monkeypatch):
 
 def test_stub_commands_exit_not_implemented(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    for args in (["ask", "q"], ["explore", "x"], ["eval"], ["serve"], ["ui"]):
+    for args in (
+        ["ask", "q", "--strategy", "graph"],
+        ["explore", "x"],
+        ["eval"],
+        ["serve"],
+        ["ui"],
+    ):
         result = runner.invoke(app, args)
         assert result.exit_code == 2, args
         assert "Not implemented" in result.output
