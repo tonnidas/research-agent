@@ -247,6 +247,7 @@ question
 research_agent/
 ├── research_agent.py        # entry point, calls research_agent.cli:app
 ├── docker-compose.yml       # Neo4j
+├── .env.example             # template for .env (NEO4J_PASSWORD, NEO4J_DATA)
 ├── environment.yml          # conda env research_agent (Python 3.11)
 ├── pyproject.toml           # package metadata and dependencies
 ├── README.md
@@ -255,6 +256,7 @@ research_agent/
 │   ├── cli.py               # Typer commands
 │   ├── config.py            # config.yaml schema (Pydantic) and loading
 │   ├── workspace.py         # work dir discovery, manifest, stage tracking
+│   ├── doctor.py            # environment checks for the doctor command
 │   ├── models.py            # LLM and embedding factory (section 8)
 │   ├── db.py                # Neo4j driver, schema setup, constraints, indexes
 │   ├── pipeline/
@@ -345,7 +347,7 @@ Every extracted relationship carries:
 - `source_chunk_ids`: list of chunk IDs whose text supports the edge.
 - `confidence`: extractor score in `[0, 1]`.
 - `extractor`: model name and prompt version, for example
-  `ollama/qwen3:8b@extract-v2`.
+  `ollama/gemma4:12b-mlx@extract-v2`.
 
 An edge with no `source_chunk_ids` is never written. This rule is what makes
 graph answers citable.
@@ -473,9 +475,9 @@ agent and answer roles (via `init_chat_model`), and the matching
 
 ```yaml
 models:
-  answer:     { provider: ollama,    model: qwen3:8b }
-  agent:      { provider: ollama,    model: qwen3:8b }
-  extractor:  { provider: ollama,    model: qwen3:8b }
+  answer:     { provider: ollama,    model: gemma4:12b-mlx }
+  agent:      { provider: ollama,    model: gemma4:12b-mlx }
+  extractor:  { provider: ollama,    model: gemma4:12b-mlx }
   judge:      { provider: anthropic, model: <model-id> }
   embeddings: { provider: ollama,    model: nomic-embed-text }
 
@@ -582,7 +584,7 @@ with the same config, corpus, and question file regenerates the same tables
 - Agent: LangGraph, LangChain chat models.
 - PDF parsing: PyMuPDF.
 - Metadata: OpenAlex REST API.
-- Default local models: `qwen3:8b` (LLM), `nomic-embed-text` (embeddings),
+- Default local models: `gemma4:12b-mlx` (LLM), `nomic-embed-text` (embeddings),
   served by Ollama.
 - Baseline: LightRAG.
 - HTML graph views: pyvis.
@@ -593,7 +595,7 @@ with the same config, corpus, and question file regenerates the same tables
 ## 11. Setup (README Outline)
 
 1. Install Docker Desktop and Ollama.
-2. `ollama pull qwen3:8b` and `ollama pull nomic-embed-text`.
+2. `ollama pull gemma4:12b-mlx` and `ollama pull nomic-embed-text`.
 3. `conda env create -f environment.yml` (first time) or
    `conda activate research_agent && pip install -e ".[dev]"`.
 4. Create a work directory with `corpus/` and add PDFs.

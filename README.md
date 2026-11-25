@@ -32,7 +32,7 @@ question --> LangGraph agent --> vector + graph retrieval <-----------+
 - [Conda](https://docs.conda.io/) (Miniconda is enough); the project uses
   the `research_agent` environment with Python 3.11
 - Docker Desktop (for Neo4j)
-- [Ollama](https://ollama.com/) with `qwen3:8b` and `nomic-embed-text`
+- [Ollama](https://ollama.com/) with `gemma4:12b-mlx` and `nomic-embed-text`
 
 ## Setup
 
@@ -47,7 +47,7 @@ question --> LangGraph agent --> vector + graph retrieval <-----------+
 2. Pull the local models:
 
    ```bash
-   ollama pull qwen3:8b
+   ollama pull gemma4:12b-mlx
    ollama pull nomic-embed-text
    ```
 
@@ -60,11 +60,11 @@ question --> LangGraph agent --> vector + graph retrieval <-----------+
        └── paper2.pdf
    ```
 
-4. Create `.env` in the repo with the Neo4j password and data location:
+4. Create `.env` in the repo from the template, then set the Neo4j password
+   (at least 8 characters) and the data folder inside your work directory:
 
    ```bash
-   NEO4J_PASSWORD=<choose-a-password>
-   NEO4J_DATA=/path/to/my_research/.research_agent/neo4j
+   cp .env.example .env
    ```
 
 5. Start Neo4j (published on `127.0.0.1` only):

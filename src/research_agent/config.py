@@ -1,0 +1,88 @@
+"""config.yaml schema, defaults, and loading."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+Provider = Literal["ollama", "anthropic", "openai"]
+HOSTED_PROVIDERS: tuple[Provider, ...] = ("anthropic", "openai")
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ModelRef(_Strict):
+    provider: Provider
+    model: str
+
+
+class Models(_Strict):
+    answer: ModelRef = ModelRef(provider="ollama", model="gemma4:12b-mlx")
+    agent: ModelRef = ModelRef(provider="ollama", model="gemma4:12b-mlx")
+    extractor: ModelRef = ModelRef(provider="ollama", model="gemma4:12b-mlx")
+    judge: ModelRef = ModelRef(provider="ollama", model="gemma4:12b-mlx")
+    embeddings: ModelRef = ModelRef(provider="ollama", model="nomic-embed-text")
+
+    def roles(self) -> dict[str, ModelRef]:
+        return {name: getattr(self, name) for name in type(self).model_fields}
+
+
+class Neo4jSettings(_Strict):
+    uri: str = "bolt://127.0.0.1:7687"
+    user: str = "neo4j"
+    password_env: str = "NEO4J_PASSWORD"
+    database: str = "neo4j"
+
+
+class OllamaSettings(_Strict):
+    base_url: str = "http://127.0.0.1:11434"
+
+
+class HostedSettings(_Strict):
+    api_key_env: str
+
+
+class Chunking(_Strict):
+    target_tokens: int = Field(400, gt=0)
+    overlap_tokens: int = Field(50, ge=0)
+
+
+class Config(_Strict):
+    neo4j: Neo4jSettings = Neo4jSettings()
+    models: Models = Models()
+    ollama: OllamaSettings = OllamaSettings()
+    anthropic: HostedSettings = HostedSettings(api_key_env="ANTHROPIC_API_KEY")
+    openai: HostedSettings = HostedSettings(api_key_env="OPENAI_API_KEY")
+    chunking: Chunking = Chunking()
+
+    def api_key_env(self, provider: Provider) -> str | None:
+        if provider in HOSTED_PROVIDERS:
+            return getattr(self, provider).api_key_env
+        return None
+
+
+class ConfigError(Exception):
+    pass
+
+
+def load_config(path: Path | None) -> Config:
+    """Load config.yaml, or return defaults when path is None or missing."""
+    if path is None or not path.exists():
+        return Config()
+    try:
+        data = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: invalid YAML: {e}") from e
+    try:
+        return Config.model_validate(data)
+    except ValidationError as e:
+        raise ConfigError(f"{path}: {e}") from e
+
+
+def write_default_config(path: Path) -> None:
+    path.write_text(yaml.safe_dump(Config().model_dump(), sort_keys=False))
