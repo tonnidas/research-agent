@@ -12,7 +12,8 @@ from rich.table import Table
 
 from .config import ConfigError, load_config
 from .doctor import run_checks
-from .workspace import current_workspace
+from .pipeline.run import STAGES, build, paper_statuses, section_kind_counts
+from .workspace import Workspace, current_workspace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,23 +54,62 @@ def _not_implemented(milestone: str) -> None:
     raise typer.Exit(code=2)
 
 
+def _load_workspace_config(ws: Workspace):
+    try:
+        return load_config(ws.config_path)
+    except ConfigError as e:
+        console.print(f"[red]Config error:[/red] {e}")
+        raise typer.Exit(code=1) from e
+
+
 @app.command()
 def init(
-    rebuild: bool = typer.Option(False, "--rebuild", help="Drop all state and rebuild."),
-    stage: str | None = typer.Option(None, "--stage", help="Rerun one pipeline stage."),
-    limit: int | None = typer.Option(None, "--limit", help="Process only the first N papers."),
+    rebuild: bool = typer.Option(False, "--rebuild", help="Drop the build cache and rebuild."),
+    stage: str | None = typer.Option(
+        None, "--stage", help=f"Rerun one stage and the ones after it: {', '.join(STAGES)}."
+    ),
+    limit: int | None = typer.Option(None, "--limit", min=1, help="Process only the first N."),
 ) -> None:
     """Create .research_agent/ and build the graph and index for corpus/."""
     ws = current_workspace()
     if not ws.corpus_dir.is_dir():
         console.print(f"[red]No corpus/ folder in {ws.root}.[/red] Create it and add PDFs.")
         raise typer.Exit(code=1)
-    created = ws.create()
-    if created:
+    if stage is not None and stage not in STAGES:
+        console.print(f"[red]Unknown stage '{stage}'.[/red] Choose from: {', '.join(STAGES)}.")
+        raise typer.Exit(code=1)
+    if ws.create():
         console.print(f"Created {ws.config_path}")
-    else:
-        console.print(f"Using existing {ws.config_path}")
-    _not_implemented("pipeline starts in M1")
+    config = _load_workspace_config(ws)
+    if not ws.corpus_files():
+        console.print("No PDFs in corpus/. Add some and run init again.")
+        return
+
+    with console.status("Building...") as spinner:
+        report = build(
+            ws,
+            config,
+            rebuild=rebuild,
+            stage=stage,
+            limit=limit,
+            on_file=lambda key: spinner.update(f"Building {key}"),
+        )
+
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("Stage")
+    table.add_column("Ran", justify="right")
+    table.add_column("Skipped (unchanged)", justify="right")
+    for name in STAGES:
+        table.add_row(name, str(report.ran[name]), str(report.skipped[name]))
+    console.print(f"{report.files} file(s) in corpus/")
+    console.print(table)
+    if report.failed:
+        console.print("[red]Failed:[/red]")
+        for key, message in report.failed:
+            console.print(f"- {key}: {message}")
+    console.print("[dim]Embedding and graph stages start in M2.[/dim]")
+    if report.failed:
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -80,20 +120,57 @@ def sync() -> None:
 
 @app.command()
 def status() -> None:
-    """Show corpus, graph, and model status."""
-    _not_implemented("M1")
+    """Show corpus, build, and chunk status."""
+    ws = current_workspace()
+    if not ws.is_initialized:
+        console.print("Not initialized. Run init from this folder first.")
+        raise typer.Exit(code=1)
+    config = _load_workspace_config(ws)
+    rows = paper_statuses(ws, config)
+    by_state: dict[str, int] = {}
+    for r in rows:
+        by_state[r.state] = by_state.get(r.state, 0) + 1
+    total_chunks = sum(r.chunks or 0 for r in rows if r.state == "built")
+    console.print(
+        f"Papers: {len(rows)}  "
+        + "  ".join(f"{state}: {n}" for state, n in sorted(by_state.items()))
+        + f"  |  Chunks: {total_chunks}"
+    )
+    m = config.models
+    console.print(
+        f"Models: LLM {m.answer.provider}/{m.answer.model}, "
+        f"embeddings {m.embeddings.provider}/{m.embeddings.model}"
+    )
+    kinds = section_kind_counts(ws)
+    if kinds:
+        console.print(
+            "Chunks by section: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items()))
+        )
+
+    table = Table(show_header=True, header_style="bold")
+    for col in ("Paper", "Title", "Pages", "Sections", "Chunks", "State"):
+        table.add_column(col)
+    colors = {"built": "green", "failed": "red", "stale": "yellow", "missing": "red"}
+    for r in rows:
+        state = f"[{colors.get(r.state, 'white')}]{r.state}[/]"
+        if r.detail:
+            state += f" [dim]({r.detail})[/dim]"
+        table.add_row(
+            r.paper_id or r.key,
+            (r.title[:50] + "...") if len(r.title) > 50 else r.title,
+            str(r.pages or ""),
+            str(r.sections or ""),
+            str(r.chunks if r.chunks is not None else ""),
+            state,
+        )
+    console.print(table)
 
 
 @app.command()
 def doctor() -> None:
     """Check Neo4j, Ollama, models, and API keys."""
     ws = current_workspace()
-    try:
-        config = load_config(ws.config_path)
-    except ConfigError as e:
-        console.print(f"[red]Config error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-
+    config = _load_workspace_config(ws)
     source = str(ws.config_path) if ws.is_initialized else "defaults (no config.yaml yet)"
     console.print(f"Config: {source}")
 

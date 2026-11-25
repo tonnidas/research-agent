@@ -265,7 +265,8 @@ research_agent/
 │   │   ├── embed.py
 │   │   ├── metadata.py      # OpenAlex client
 │   │   ├── extract.py
-│   │   └── resolve.py
+│   │   ├── resolve.py
+│   │   └── run.py           # stage runner: fingerprints, skip, resume, errors
 │   ├── retrieval/
 │   │   ├── vector.py
 │   │   ├── graph.py         # Cypher templates and Text2Cypher
@@ -375,8 +376,13 @@ parse -> chunk -> embed -> metadata -> extract -> resolve -> index
   (Abstract, Introduction, Method, Experiments, Related Work, References) with
   font-size and numbering heuristics. Drop the reference list from chunking
   but keep it for `CITES` matching.
-- **chunk**: split within sections, never across them. Target 400 tokens,
-  overlap 50, configurable. Keep page range per chunk.
+- **chunk**: split within sections, never across them, at sentence
+  boundaries. Target 400 tokens, overlap 50, configurable. Tokens are
+  approximated as words plus punctuation, so no tokenizer model is needed.
+  Keep page range per chunk. Section kinds: `front`, `abstract`,
+  `introduction`, `related_work`, `method`, `experiments`, `body` (numbered
+  sections with no matching keyword), `conclusion`, `back_matter`,
+  `references` (not chunked), `appendix`, and `page` (fallback).
 - **embed**: batch-embed chunks with the configured model. Store vectors on
   `Chunk` nodes.
 - **metadata**: query OpenAlex by arXiv ID, DOI, or title. Write Paper,

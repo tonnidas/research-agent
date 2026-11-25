@@ -1,7 +1,11 @@
-"""Work directory layout: corpus/ plus the .research_agent/ state folder."""
+"""Work directory layout, corpus discovery, and the build manifest."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +22,7 @@ STATE_SUBDIRS = (
     "eval/runs",
     "logs",
 )
+MANIFEST_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,18 @@ class Workspace:
         return self.state_dir / "config.yaml"
 
     @property
+    def manifest_path(self) -> Path:
+        return self.state_dir / "manifest.json"
+
+    @property
+    def parsed_dir(self) -> Path:
+        return self.state_dir / "cache" / "parsed"
+
+    @property
+    def chunks_dir(self) -> Path:
+        return self.state_dir / "cache" / "chunks"
+
+    @property
     def is_initialized(self) -> bool:
         return self.config_path.exists()
 
@@ -49,6 +66,75 @@ class Workspace:
         write_default_config(self.config_path)
         return True
 
+    def corpus_files(self) -> list[Path]:
+        if not self.corpus_dir.is_dir():
+            return []
+        return sorted(p for p in self.corpus_dir.rglob("*") if p.suffix.lower() == ".pdf")
+
+    def rel(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix()
+
+    def clear_build_cache(self) -> None:
+        """Remove the manifest and pipeline caches. Graph data is not touched."""
+        self.manifest_path.unlink(missing_ok=True)
+        for d in (self.parsed_dir, self.chunks_dir):
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True, exist_ok=True)
+
 
 def current_workspace() -> Workspace:
     return Workspace(Path.cwd())
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def cache_name(paper_id: str) -> str:
+    return paper_id.replace(":", "_").replace("/", "_") + ".json"
+
+
+def write_json_atomic(path: Path, data) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    os.replace(tmp, path)
+
+
+class Manifest:
+    """Per-file content hash and completed pipeline stages.
+
+    Shape: {"version": 1, "papers": {"corpus/x.pdf": {"sha256", "paper_id",
+    "stages": {"parse": {"fingerprint", "completed_at"}}, "stats": {...}, "error"}}}
+    """
+
+    def __init__(self, path: Path, data: dict | None = None):
+        self.path = path
+        self.data = data or {"version": MANIFEST_VERSION, "papers": {}}
+
+    @classmethod
+    def load(cls, path: Path) -> Manifest:
+        if not path.exists():
+            return cls(path)
+        data = json.loads(path.read_text())
+        if data.get("version") != MANIFEST_VERSION:
+            raise ValueError(f"{path}: unsupported manifest version {data.get('version')}")
+        return cls(path, data)
+
+    @property
+    def papers(self) -> dict[str, dict]:
+        return self.data["papers"]
+
+    def entry(self, key: str, sha256: str) -> dict:
+        """Return the entry for a file, resetting it if the file content changed."""
+        entry = self.papers.get(key)
+        if entry is None or entry.get("sha256") != sha256:
+            entry = {"sha256": sha256, "paper_id": None, "stages": {}, "stats": {}, "error": None}
+            self.papers[key] = entry
+        return entry
+
+    def save(self) -> None:
+        write_json_atomic(self.path, self.data)
