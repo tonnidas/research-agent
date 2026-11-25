@@ -87,6 +87,21 @@ def _extraction_lines(extraction: dict, meta: dict) -> list[str]:
         ]
     )
     lines += _table(["Type", "Gold", "Extracted", "Precision", "Recall", "F1"], rows)
+    d = extraction.get("duplicates")
+    if d:
+        state = "on" if extraction.get("resolution_enabled") else "off"
+        lines += [
+            "",
+            f"**Entity resolution ({state}):** {d['split']} of {d['present']} gold entities "
+            f"found in the graph are split across more than one node "
+            f"(duplicate rate {_fmt(d['rate'])}; {d['gold_entities']} gold entities in total).",
+        ]
+        if d["examples"]:
+            lines += ["", "### Split Entities", ""]
+            lines += [
+                f"- {x['label']}: {', '.join(x['nodes'])}"
+                for x in d["examples"][:EXTRACTION_EXAMPLES]
+            ]
     fps = extraction["false_positives"][:EXTRACTION_EXAMPLES]
     fns = extraction["false_negatives"][:EXTRACTION_EXAMPLES]
     if fps:

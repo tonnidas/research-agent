@@ -19,7 +19,14 @@ from .doctor import run_checks
 from .eval.dataset import DatasetError
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .models import ModelError, chat_model, embedder, model_id
-from .pipeline.run import STAGES, BuildError, build, paper_statuses, section_kind_counts
+from .pipeline.run import (
+    CORPUS_STAGES,
+    STAGES,
+    BuildError,
+    build,
+    paper_statuses,
+    section_kind_counts,
+)
 from .retrieval.evidence import pages
 from .workspace import Workspace, current_workspace
 
@@ -74,7 +81,9 @@ def _load_workspace_config(ws: Workspace):
 def init(
     rebuild: bool = typer.Option(False, "--rebuild", help="Drop the build cache and rebuild."),
     stage: str | None = typer.Option(
-        None, "--stage", help=f"Rerun one stage and the ones after it: {', '.join(STAGES)}."
+        None,
+        "--stage",
+        help=f"Rerun one stage and the ones after it: {', '.join(STAGES + CORPUS_STAGES)}.",
     ),
     limit: int | None = typer.Option(None, "--limit", min=1, help="Process only the first N."),
 ) -> None:
@@ -83,8 +92,9 @@ def init(
     if not ws.corpus_dir.is_dir():
         console.print(f"[red]No corpus/ folder in {ws.root}.[/red] Create it and add PDFs.")
         raise typer.Exit(code=1)
-    if stage is not None and stage not in STAGES:
-        console.print(f"[red]Unknown stage '{stage}'.[/red] Choose from: {', '.join(STAGES)}.")
+    if stage is not None and stage not in STAGES + CORPUS_STAGES:
+        choices = ", ".join(STAGES + CORPUS_STAGES)
+        console.print(f"[red]Unknown stage '{stage}'.[/red] Choose from: {choices}.")
         raise typer.Exit(code=1)
     if ws.create():
         console.print(f"Created {ws.config_path}")
@@ -120,6 +130,15 @@ def init(
         console.print("[red]Failed:[/red]")
         for key, message in report.failed:
             console.print(f"- {key}: {message}")
+    if report.resolution:
+        r = report.resolution
+        merged = {k: v for k, v in r.items() if k in ("variant", "abbreviation", "llm")}
+        how = ", ".join(f"{n} by {k}" for k, v in merged.items() for n in [v]) or "none"
+        console.print(
+            f"Resolution: {r['mentions']} extracted names -> {r['entities']} entities "
+            f"(merges: {how}; LLM calls {r.get('llm_calls', 0)}); "
+            f"{report.papers_written} paper(s) rewritten in the graph"
+        )
     if report.graph:
         g = report.graph
         console.print(
@@ -390,6 +409,14 @@ def eval_cmd(
                 *("-" if v[k] is None else f"{v[k]:.2f}" for k in ("precision", "recall", "f1")),
             )
         console.print(xt)
+        d = run.extraction.get("duplicates")
+        if d:
+            state = "on" if run.extraction.get("resolution_enabled") else "off"
+            rate = "-" if d["rate"] is None else f"{d['rate']:.2f}"
+            console.print(
+                f"Entity resolution {state}: {d['split']} of {d['present']} gold entities "
+                f"split across nodes (duplicate rate {rate})"
+            )
     for w in run.warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(w)}", highlight=False)
     console.print(f"Report: {run.run_dir / 'report.md'}")

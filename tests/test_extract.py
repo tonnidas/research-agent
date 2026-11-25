@@ -167,3 +167,27 @@ def test_malformed_output_retried_once_then_skipped():
     assert not ok.skipped and [e.name for e in ok.entities] == ["GRACE"]
     bad = extract_chunk(_Flaky(failures=2), chunk, "p", TITLE)
     assert bad.skipped and bad.dropped == {"invalid_output": 1}
+
+
+def test_duplicate_rate():
+    from research_agent.eval.extraction import duplicate_rate
+
+    gold = [
+        GoldEdge(paper_id="p1", type="COMPARES_WITH", target="GCN", aliases=["GCNs"]),
+        GoldEdge(paper_id="p2", type="COMPARES_WITH", target="GCN"),
+        GoldEdge(paper_id="p1", type="EVALUATED_ON", target="Cora"),
+        GoldEdge(paper_id="p1", type="EVALUATED_ON", target="PubMed"),
+    ]
+    split = [
+        {"label": "Method", "id": "gcn", "name": "GCN", "aliases": ["GCN"]},
+        {"label": "Method", "id": "gcns", "name": "GCNs", "aliases": ["GCNs"]},
+        {"label": "Dataset", "id": "cora", "name": "Cora", "aliases": ["Cora"]},
+    ]
+    d = duplicate_rate(gold, split)
+    assert (d["gold_entities"], d["present"], d["split"]) == (3, 2, 1)
+    assert d["rate"] == 0.5
+    merged = [
+        {"label": "Method", "id": "gcn", "name": "GCN", "aliases": ["GCN", "GCNs"]},
+        {"label": "Dataset", "id": "cora", "name": "Cora", "aliases": ["Cora"]},
+    ]
+    assert duplicate_rate(gold, merged)["rate"] == 0.0

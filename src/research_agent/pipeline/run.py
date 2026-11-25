@@ -23,8 +23,11 @@ from .metadata import (
     references_text,
 )
 from .parse import PARSER_VERSION, ParsedPaper, parse_pdf
+from .resolve import RESOLVE_VERSION, apply, identity, resolve
 
 STAGES = ("parse", "chunk", "embed", "metadata", "extract")
+# Stages that run once over the whole corpus, after the per-paper stages.
+CORPUS_STAGES = ("resolve",)
 # Bump when the stored chunk properties or embedding input change.
 EMBED_VERSION = 1
 
@@ -41,6 +44,8 @@ class BuildReport:
     files: int = 0
     citations: int | None = None
     graph: dict[str, int] = field(default_factory=dict)
+    resolution: dict[str, int] | None = None
+    papers_written: int = 0
 
 
 def _now() -> str:
@@ -146,13 +151,14 @@ def build(
     metadata_client_factory: Callable[[Config], OpenAlexClient] | None = None,
     extractor_factory: Callable[[Config], object] | None = None,
 ) -> BuildReport:
-    if stage is not None and stage not in STAGES:
-        raise ValueError(f"unknown stage '{stage}'; choose from: {', '.join(STAGES)}")
+    if stage is not None and stage not in STAGES + CORPUS_STAGES:
+        choices = ", ".join(STAGES + CORPUS_STAGES)
+        raise ValueError(f"unknown stage '{stage}'; choose from: {choices}")
     if rebuild:
         ws.clear_build_cache()
     ws.create()
     # Forcing a stage also reruns every stage after it.
-    forced = set(STAGES[STAGES.index(stage) :]) if stage else set()
+    forced = set(STAGES[STAGES.index(stage) :]) if stage in STAGES else set()
     # Only the stage named in --stage bypasses its cache (OpenAlex responses, LLM
     # extractions); stages after it are rewritten from their caches.
     refresh = stage
@@ -191,6 +197,8 @@ def build(
                 on_file,
             )
         if resources.store is not None:
+            if config.extraction.enabled:
+                _resolve_and_write(ws, config, manifest, present, resources, refresh, report)
             if openalex is not None:
                 edges = find_citations(_citation_inputs(ws, manifest, present))
                 resources.store.set_citations(sorted(edges))
@@ -222,6 +230,70 @@ def _citation_inputs(ws: Workspace, manifest: Manifest, present: set[str]) -> di
             "references_text": refs,
         }
     return papers
+
+
+def _resolve_and_write(ws, config, manifest, present, resources, refresh, report) -> None:
+    """Resolve entities across the corpus, then write each paper whose graph is stale."""
+    papers: dict[str, list[ChunkExtraction]] = {}
+    for key in sorted(present):
+        entry = manifest.papers.get(key) or {}
+        pid = entry.get("paper_id")
+        path = ws.extraction_dir / cache_name(pid) if pid else None
+        if not pid or entry.get("error") or "extract" not in entry.get("stages", {}):
+            continue
+        if path is None or not path.exists():
+            continue
+        cache = json.loads(path.read_text())
+        papers[pid] = [ChunkExtraction.from_dict(v["result"]) for v in cache.values()]
+    all_extractions = [x for xs in papers.values() for x in xs]
+
+    r = config.resolution
+    if r.enabled:
+        chunk_texts = {}
+        for pid in papers:
+            for c in json.loads((ws.chunks_dir / cache_name(pid)).read_text()):
+                chunk_texts[c["id"]] = c["text"]
+        decisions_path = ws.state_dir / "cache" / "resolution.json"
+        model = model_id(config.models.extractor)
+        stored = json.loads(decisions_path.read_text()) if decisions_path.exists() else {}
+        same_setup = stored.get("version") == RESOLVE_VERSION and stored.get("model") == model
+        decisions = stored.get("decisions", {}) if same_setup and refresh != "resolve" else {}
+        _, emb = resources.open()
+        resolution = resolve(
+            all_extractions,
+            chunk_texts,
+            embed=emb.embed_documents if r.llm_confirm else None,
+            llm=resources.extractor() if r.llm_confirm else None,
+            threshold=r.similarity_threshold,
+            decision_cache=decisions,
+        )
+        write_json_atomic(
+            decisions_path, {"version": RESOLVE_VERSION, "model": model, "decisions": decisions}
+        )
+        write_json_atomic(ws.state_dir / "cache" / "resolution_merges.json", resolution.merges)
+    else:
+        resolution = identity(all_extractions)
+    report.resolution = resolution.stats
+
+    store = resources.store
+    extractor = model_id(config.models.extractor)
+    for pid, extractions in papers.items():
+        mapped = [apply(x, resolution) for x in extractions]
+        aliases = {
+            f"{c.label}|{c.id}": c.aliases
+            for c in {(c.label, c.id): c for c in resolution.mapping.values()}.values()
+        }
+        used = {f"{e.label}|{e.id}" for x in mapped for e in x.entities}
+        payload = {
+            "extractions": [m.to_dict() for m in mapped],
+            "aliases": {k: aliases[k] for k in sorted(used)},
+        }
+        fingerprint = _hash(json.dumps(payload, sort_keys=True))
+        if refresh == "resolve" or store.paper_extract_fp(pid) != fingerprint:
+            store.write_extraction(
+                pid, payload["extractions"], extractor, fingerprint, payload["aliases"]
+            )
+            report.papers_written += 1
 
 
 def _extract_paper(
@@ -371,11 +443,7 @@ def _build_one(
         extraction_path = ws.extraction_dir / cache_name(pid)
         if not config.extraction.enabled:
             report.skipped["extract"] += 1
-        elif (
-            "extract" in forced
-            or not _is_done(entry, "extract", fps["extract"], extraction_path)
-            or store.paper_extract_fp(pid) != fps["extract"]
-        ):
+        elif "extract" in forced or not _is_done(entry, "extract", fps["extract"], extraction_path):
             results = _extract_paper(
                 ws,
                 config,
@@ -386,12 +454,7 @@ def _build_one(
                 use_cache=refresh != "extract",
                 on_chunk=lambda i, n: on_file and on_file(f"{key} (extract {i}/{n})"),
             )
-            store.write_extraction(
-                pid,
-                [r.to_dict() for r in results],
-                model_id(config.models.extractor),
-                fps["extract"],
-            )
+            # The graph is written after resolution, once every paper is extracted.
             entry["stages"]["extract"] = {"fingerprint": fps["extract"], "completed_at": _now()}
             dropped: dict[str, int] = {}
             for r in results:

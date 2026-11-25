@@ -99,6 +99,7 @@ class FakeStore:
         self.metadata: dict[str, dict] = {}
         self.citations: list = []
         self.extractions: dict[str, list[dict]] = {}
+        self.entity_rows: dict[str, dict] = {}
         self.extract_fps: dict[str, str] = {}
 
     def __enter__(self):
@@ -163,9 +164,28 @@ class FakeStore:
     def paper_extract_fp(self, paper_id):
         return self.extract_fps.get(paper_id)
 
-    def write_extraction(self, paper_id, extractions, extractor, fingerprint):
+    def write_extraction(self, paper_id, extractions, extractor, fingerprint, aliases=None):
         self.extractions[paper_id] = extractions
         self.extract_fps[paper_id] = fingerprint
+        self.writes = getattr(self, "writes", 0) + 1
+        for x in extractions:
+            for e in x["entities"]:
+                key = f"{e['label']}|{e['id']}"
+                self.entity_rows[key] = {
+                    "label": e["label"],
+                    "id": e["id"],
+                    "name": e["name"],
+                    "aliases": (aliases or {}).get(key, [e["name"]]),
+                }
+
+    def entities(self):
+        used = {
+            f"{e['label']}|{e['id']}"
+            for xs in self.extractions.values()
+            for x in xs
+            for e in x["entities"]
+        }
+        return [v for k, v in self.entity_rows.items() if k in used]
 
     def extraction_rows(self):
         rows = []
@@ -293,7 +313,13 @@ class FakeExtractor:
         self.fail_after: int | None = None
 
     def with_structured_output(self, schema, method=None):
+        from research_agent.pipeline.resolve import _Decision
+
+        if schema is _Decision:
+            return _FixedDecision(self.merge_decision)
         return self
+
+    merge_decision = False
 
     def invoke(self, messages):
         from research_agent.pipeline.extract import _Extraction
@@ -320,3 +346,15 @@ class FakeExtractor:
 @pytest.fixture
 def fake_extractor():
     return FakeExtractor()
+
+
+class _FixedDecision:
+    def __init__(self, same):
+        self.same = same
+        self.calls = 0
+
+    def invoke(self, messages):
+        from research_agent.pipeline.resolve import _Decision
+
+        self.calls += 1
+        return _Decision(same=self.same)

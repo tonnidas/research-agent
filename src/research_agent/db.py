@@ -288,7 +288,12 @@ class GraphStore:
         return records[0]["fp"] if records else None
 
     def write_extraction(
-        self, paper_id: str, extractions: list[dict], extractor: str, fingerprint: str
+        self,
+        paper_id: str,
+        extractions: list[dict],
+        extractor: str,
+        fingerprint: str,
+        aliases: dict[str, list[str]] | None = None,
     ) -> None:
         """Replace one paper's extracted entities and relationships.
 
@@ -300,8 +305,9 @@ class GraphStore:
         rels: dict[str, dict[tuple, set[str]]] = {t: {} for t in SIGNATURES}
         for x in extractions:
             for e in x["entities"]:
+                names = (aliases or {}).get(f"{e['label']}|{e['id']}") or [e["name"]]
                 mentions[e["label"]].append(
-                    {"id": e["id"], "name": e["name"], "chunk": x["chunk_id"]}
+                    {"id": e["id"], "name": e["name"], "aliases": names, "chunk": x["chunk_id"]}
                 )
             for r in x["relations"]:
                 key = (r["source"]["id"], r["target"]["id"])
@@ -323,10 +329,9 @@ class GraphStore:
             )
             for label, rows in mentions.items():
                 tx.run(
+                    # Name and aliases come from resolution over the whole corpus.
                     f"UNWIND $rows AS row MERGE (e:{label} {{id: row.id}}) "
-                    "ON CREATE SET e.name = row.name, e.aliases = [row.name] "
-                    "ON MATCH SET e.aliases = CASE WHEN row.name IN e.aliases "
-                    "THEN e.aliases ELSE e.aliases + row.name END "
+                    "SET e.name = row.name, e.aliases = row.aliases "
                     "WITH e, row MATCH (c:Chunk {id: row.chunk}) MERGE (e)-[:MENTIONED_IN]->(c)",
                     rows=rows,
                 )
@@ -373,3 +378,12 @@ class GraphStore:
                         }
                     )
         return out
+
+    def entities(self) -> list[dict]:
+        rows = []
+        for label in ENTITY_TYPES:
+            records = self._run(
+                f"MATCH (e:{label}) RETURN e.id AS id, e.name AS name, e.aliases AS aliases"
+            )
+            rows += [{"label": label, **dict(r)} for r in records]
+        return rows

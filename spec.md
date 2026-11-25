@@ -268,7 +268,7 @@ research_agent/
 │   │   ├── embed.py
 │   │   ├── metadata.py      # OpenAlex client
 │   │   ├── extract.py       # extraction schema, prompt, validation
-│   │   ├── resolve.py
+│   │   ├── resolve.py       # entity resolution: rules, blocking, LLM decisions
 │   │   └── run.py           # stage runner: fingerprints, skip, resume, errors
 │   ├── retrieval/
 │   │   ├── vector.py
@@ -428,25 +428,48 @@ parse -> chunk -> embed -> metadata -> extract -> resolve -> index
     not cached, so the next run tries again.
   - The extractor role has `max_tokens: 2048`; without a cap, local models
     occasionally generate structured output that never ends.
-- **resolve**: merge entity mentions into canonical entities (section 5.1).
-- **index**: write resolved entities and edges with provenance, then create or
-  refresh indexes.
+- **resolve** (once over the corpus, after every paper is extracted): merge
+  entity mentions into canonical entities (section 5.1), then write each
+  paper's resolved entities and relationships to the graph. A paper is
+  rewritten only when its resolved output changes, which is tracked with a
+  fingerprint on the Paper node. `--stage resolve` discards cached merge
+  decisions and rewrites every paper.
 
 ### Entity resolution
 
 Graph traversal fails if one concept is split across several nodes, so
 resolution is its own stage with its own metric.
 
-1. Normalize: lowercase, strip punctuation, expand known abbreviations from
-   the paper text ("graph contrastive learning (GCL)").
-2. Block: group candidates by entity type and by embedding similarity of
-   `name + description` above a threshold.
-3. Decide: exact or alias match merges directly. Borderline pairs go to the
-   LLM with both descriptions and their source passages for a merge or keep
-   decision.
-4. Record: the canonical node keeps all surface forms in `aliases`.
+Resolution only merges entities with the same label; a name extracted as both
+a Method and a Concept stays two nodes.
 
-Resolution can be turned off in config, which is one of the experiments.
+1. **Rules, merged directly:**
+   - Same name after removing case and punctuation, or after removing a
+     plural `s` (`GCN`, `GCNs`; `ProGCL-mix`, `ProGCLmix`; `CIFAR-10`,
+     `CIFAR10`).
+   - Abbreviations the corpus defines, such as "Graph Attention Networks
+     (GAT)". The short form must match the long form by Schwartz-Hearst
+     matching (its characters appear in order, the first starting a word). A
+     long form defined with two different abbreviations is ambiguous and
+     skipped ("graph contrastive learning (GCL)" is the field, "(GraphCL)" is
+     one method).
+2. **Blocking:** embed one name per group and pair each group with its 3 most
+   similar groups of the same label, if cosine similarity is at least
+   `resolution.similarity_threshold` (0.88).
+3. **Family variants are never merged:** a name that is another name plus a
+   separator or suffix, such as `GCA` and `GCA-T`, or `ProGCL` and
+   `ProGCL-weight`. The LLM merged these in testing.
+4. **LLM decision:** each remaining pair goes to the extractor model with a
+   passage for each name, asking whether they are the same thing. Decisions
+   are cached in `cache/resolution.json`, keyed by label and names.
+5. **Canonical node:** the most mentioned surface form becomes the name and ID;
+   every surface form is kept in `aliases`. All merges are listed in
+   `cache/resolution_merges.json` for review.
+
+Config: `resolution: {enabled, similarity_threshold, llm_confirm}`. With
+`enabled: false` every extracted name is its own node; with
+`llm_confirm: false` only the rules run. Turning resolution off is one of the
+experiments.
 
 ## 6. Retrieval
 
@@ -527,6 +550,8 @@ models:
 ollama:    { base_url: http://127.0.0.1:11434 }
 retrieval: { top_k: 8 }
 metadata:  { enabled: true, mailto: null }   # mailto: optional contact email for OpenAlex
+extraction: { enabled: true, section_kinds: [abstract, introduction, method, body, experiments, conclusion, page] }
+resolution: { enabled: true, similarity_threshold: 0.88, llm_confirm: true }
 anthropic: { api_key_env: ANTHROPIC_API_KEY }
 openai:    { api_key_env: OPENAI_API_KEY }
 ```

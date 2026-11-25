@@ -101,6 +101,14 @@ class Extraction(_Strict):
     )
 
 
+class Resolution(_Strict):
+    enabled: bool = True
+    # Name-embedding cosine similarity at which two entities become a merge candidate.
+    similarity_threshold: float = Field(0.88, gt=0, le=1)
+    # Ask the extractor model to confirm candidate merges. Off: rules only.
+    llm_confirm: bool = True
+
+
 class Retrieval(_Strict):
     top_k: int = Field(8, gt=0)
 
@@ -119,6 +127,7 @@ class Config(_Strict):
     retrieval: Retrieval = Field(default_factory=Retrieval)
     metadata: Metadata = Field(default_factory=Metadata)
     extraction: Extraction = Field(default_factory=Extraction)
+    resolution: Resolution = Field(default_factory=Resolution)
 
     def api_key_env(self, provider: Provider) -> str | None:
         if provider in HOSTED_PROVIDERS:

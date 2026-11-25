@@ -112,3 +112,43 @@ def score_extraction(gold: list[GoldEdge], extracted: list[dict]) -> dict:
         "false_positives": false_positives,
         "false_negatives": false_negatives,
     }
+
+
+def duplicate_rate(gold: list[GoldEdge], entities: list[dict]) -> dict:
+    """Share of gold entities that are split across more than one graph node.
+
+    Gold entities are the targets (and non-paper sources) of gold edges; names listed as
+    aliases of one another count as one entity. A graph node belongs to a gold entity when
+    its name or one of its aliases matches one of the entity's names.
+    """
+    groups: list[tuple[str, set[str]]] = []
+    for g in gold:
+        src_label, dst_label = SIGNATURES[g.type]
+        found = [(dst_label, g.target_ids())]
+        if g.source != PAPER_SOURCE:
+            found.append((src_label, g.source_ids()))
+        for label, ids in found:
+            for i, (other_label, other) in enumerate(groups):
+                if other_label == label and other & ids:
+                    groups[i] = (label, other | ids)
+                    break
+            else:
+                groups.append((label, set(ids)))
+    node_names = [
+        (e["label"], e["id"], {entity_id(n) for n in [e["name"], *(e.get("aliases") or [])]})
+        for e in entities
+    ]
+    present, split = 0, []
+    for label, ids in groups:
+        nodes = [nid for lbl, nid, names in node_names if lbl == label and names & ids]
+        if nodes:
+            present += 1
+        if len(nodes) > 1:
+            split.append({"label": label, "names": sorted(ids), "nodes": sorted(nodes)})
+    return {
+        "gold_entities": len(groups),
+        "present": present,
+        "split": len(split),
+        "rate": len(split) / present if present else None,
+        "examples": split,
+    }

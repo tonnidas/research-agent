@@ -18,7 +18,7 @@ from ..db import GraphStore
 from ..models import Embedder, model_id
 from ..workspace import Workspace
 from .dataset import Question, load_questions, resolve_gold
-from .extraction import load_gold_edges, score_extraction
+from .extraction import duplicate_rate, load_gold_edges, score_extraction
 from .judge import judge_answer
 from .metrics import mean, percentile, recall_at_k, reciprocal_rank
 from .report import render_report
@@ -218,7 +218,10 @@ def run_eval(
     summary = summarize(records)
     extraction = None
     if gold_edges_path.exists():
-        extraction = score_extraction(load_gold_edges(gold_edges_path), store.extracted_edges())
+        gold_edges = load_gold_edges(gold_edges_path)
+        extraction = score_extraction(gold_edges, store.extracted_edges())
+        extraction["duplicates"] = duplicate_rate(gold_edges, store.entities())
+        extraction["resolution_enabled"] = config.resolution.enabled
     warnings = []
     if records and config.models.judge == config.models.answer:
         warnings.append(

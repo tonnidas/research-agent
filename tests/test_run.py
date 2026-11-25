@@ -76,7 +76,10 @@ def test_forced_stage_reruns_downstream(ws, run):
 def test_lost_neo4j_data_is_re_embedded(ws, run, fake_store):
     run(ws)
     fake_store.chunks.pop("2006.04131")
-    assert run(ws).ran == {"parse": 0, "chunk": 0, "embed": 1, "metadata": 0, "extract": 1}
+    report = run(ws)
+    assert report.ran == {"parse": 0, "chunk": 0, "embed": 1, "metadata": 0, "extract": 0}
+    # New chunk nodes lose their MENTIONED_IN edges, so the graph is rewritten from cache.
+    assert report.papers_written == 1
 
 
 def test_changed_file_is_rebuilt(ws, run):
@@ -176,7 +179,7 @@ def test_interrupted_build_resumes(ws, run, monkeypatch):
 
 def test_unknown_stage(ws, run):
     with pytest.raises(ValueError):
-        run(ws, stage="resolve")
+        run(ws, stage="index")
 
 
 def test_fake_store_is_fresh_per_test():
@@ -301,3 +304,19 @@ def test_extraction_disabled(ws, run, fake_extractor):
     report = run(ws, config)
     assert report.ran["extract"] == 0 and fake_extractor.calls == 0
     assert all(s.state == "built" for s in paper_statuses(ws, config))
+
+
+def test_resolution_merges_variants_and_rewrites_only_changed_papers(ws, run, fake_store):
+    report = run(ws)
+    assert report.resolution["mentions"] >= 2
+    assert report.papers_written == 2
+    again = run(ws)
+    assert again.papers_written == 0  # nothing changed
+    assert run(ws, stage="resolve").papers_written == 2
+
+
+def test_resolution_disabled_keeps_every_name(ws, run):
+    config = Config()
+    config.resolution.enabled = False
+    report = run(ws, config)
+    assert report.resolution["mentions"] == report.resolution["entities"]
