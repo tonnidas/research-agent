@@ -49,7 +49,7 @@ def test_stub_commands_exit_not_implemented(tmp_path, monkeypatch):
     for args in (
         ["ask", "q", "--strategy", "graph"],
         ["explore", "x"],
-        ["eval"],
+        ["eval", "--strategies", "vector,graph"],
         ["serve"],
         ["ui"],
     ):

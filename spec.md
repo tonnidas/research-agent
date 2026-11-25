@@ -110,7 +110,8 @@ All commands are `python research_agent.py <command>`.
   - `--hops N` (default 1).
   - `--html <file>`: write an interactive graph view to open in a browser.
 - **`eval`**: run the benchmark and write a report (section 9).
-  - `--strategies vector,graph,hybrid,auto,lightrag`.
+  - `--strategies vector,graph,hybrid,auto,lightrag` (default: every
+    implemented strategy).
   - `--questions <file>` (default `eval/questions.jsonl`).
   - `--sample N`: run a random subset for quick checks.
 - **`export`**: write the graph to CSV or GraphML (`--format csv|graphml`).
@@ -292,6 +293,7 @@ research_agent/
 │       ├── metrics.py
 │       ├── judge.py         # LLM-as-judge prompts and scoring
 │       ├── baselines.py     # LightRAG adapter
+│       ├── runner.py        # runs strategies over questions, writes the run folder
 │       └── report.py
 └── tests/
     ├── fixtures/            # 3 small PDFs, expected chunks, expected edges
@@ -524,8 +526,16 @@ openai:    { api_key_env: OPENAI_API_KEY }
 `eval/questions.jsonl`, one question per line:
 
 ```json
-{"id": "q017", "type": "aggregation", "question": "Which datasets were used to evaluate methods that address false negatives?", "answer": "Cora, CiteSeer, PubMed, ...", "gold_chunks": ["2110.02027:3:2", "..."], "gold_path": ["Problem:false-negatives", "ADDRESSES", "Method:progcl", "PROPOSES", "Paper:2110.02027", "EVALUATED_ON", "Dataset:cora"], "answerable": true}
+{"id": "q06", "type": "multi_hop", "question": "In ProGCL's experiments, which base GCL models are used for inductive and for transductive tasks?", "answer": "GRACE is the base model for inductive tasks and GCA for transductive tasks.", "gold_evidence": [{"paper_id": "2110.02027", "quote": "we adopt GRACE as base model"}, {"paper_id": "2110.02027", "quote": "For transductive tasks, we adopt GCA as base model"}]}
+{"id": "q17", "type": "unanswerable", "answerable": false, "question": "What learning rate did the authors use to fine-tune BERT on SQuAD?"}
 ```
+
+- `gold_evidence` holds short quotes from the papers, not chunk IDs. At eval
+  time each quote is matched (ignoring case and whitespace) against the
+  current chunks, so the benchmark stays valid when chunking changes. Quotes
+  that match no chunk are listed as warnings in the report.
+- A `gold_path` field (expected graph path) is added in M7 for graph
+  questions.
 
 - Target 80 hand-checked questions, about 16 per type: `lookup`,
   `multi_hop`, `aggregation`, `comparison`, `unanswerable`.
@@ -541,14 +551,18 @@ openai:    { api_key_env: OPENAI_API_KEY }
 
 ### Metrics
 
-- **Recall@5**: share of `gold_chunks` found in the top 5 retrieved chunks,
-  averaged over answerable questions.
-- **MRR**: mean of `1 / rank` of the first gold chunk retrieved (0 if none).
+- **Recall@5**: share of gold evidence quotes with at least one matching
+  chunk in the top 5 retrieved chunks, averaged over answerable questions.
+- **MRR**: mean of `1 / rank` of the first retrieved chunk that matches any
+  gold quote (0 if none).
 - **Correctness**: judge score against the reference answer, 0, 0.5, or 1.
-- **Faithfulness**: share of answer claims supported by the chunks provided
+- **Faithfulness**: share of answer sentences supported by any chunk provided
   to the answer step.
-- **Citation accuracy**: share of citations whose chunk supports the claim it
-  is attached to.
+- **Citation accuracy**: share of (sentence, cited chunk) pairs where the
+  cited chunk supports the sentence.
+- Correctness, faithfulness, and citation accuracy come from one judge call
+  per answer, using structured output. An answerable question that is
+  refused scores correctness 0.
 - **Correct refusal rate**: share of unanswerable questions refused.
 - **False refusal rate**: share of answerable questions refused.
 - **Latency**: p50 and p95 seconds per question.
@@ -560,9 +574,10 @@ openai:    { api_key_env: OPENAI_API_KEY }
 
 ### Judge reliability
 
-The judge uses a different model from the answer model where possible. For
-each eval run, 20 judgments are sampled and checked by hand, and the agreement
-rate is reported with the results.
+The judge uses a different model from the answer model where possible; the
+report warns when they are the same. Each run writes 20 randomly sampled
+sentence judgments to `judge_sample.jsonl` with `human_agrees: null`. Filling
+in that field by hand gives the agreement rate.
 
 ### Experiments
 
@@ -585,6 +600,8 @@ rate is reported with the results.
 - `report.md`: config and model IDs, a table of strategy against metric, the
   same table per question type, extraction scores, judge agreement, and the
   10 largest failures with traces.
+- `summary.json`: the same numbers, machine-readable.
+- `judge_sample.jsonl`: judgments to check by hand.
 
 The report includes the cases where vector retrieval wins. Rerunning `eval`
 with the same config, corpus, and question file regenerates the same tables

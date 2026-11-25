@@ -16,6 +16,8 @@ from .answer import ask as answer_question
 from .config import ConfigError, load_config
 from .db import GraphStore, StoreError
 from .doctor import run_checks
+from .eval.dataset import DatasetError
+from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .models import ModelError, chat_model, embedder, model_id
 from .pipeline.run import STAGES, BuildError, build, paper_statuses, section_kind_counts
 from .retrieval.evidence import pages
@@ -290,12 +292,81 @@ def explore(
 
 @app.command("eval")
 def eval_cmd(
-    strategies: str = typer.Option("vector,graph,hybrid,auto", "--strategies"),
-    questions: Path | None = typer.Option(None, "--questions"),
-    sample: int | None = typer.Option(None, "--sample"),
+    strategies: str = typer.Option(
+        ",".join(IMPLEMENTED_STRATEGIES), "--strategies", help="Comma-separated strategies."
+    ),
+    questions: Path | None = typer.Option(
+        None, "--questions", help="Question file (default .research_agent/eval/questions.jsonl)."
+    ),
+    sample: int | None = typer.Option(None, "--sample", min=1, help="Random subset size."),
 ) -> None:
     """Run the benchmark and write a report."""
-    _not_implemented("M3")
+    chosen = [s.strip() for s in strategies.split(",") if s.strip()]
+    pending = [s for s in chosen if s not in IMPLEMENTED_STRATEGIES]
+    if pending:
+        console.print(
+            f"[yellow]Not implemented yet: {', '.join(pending)}.[/yellow] "
+            f"Available: {', '.join(IMPLEMENTED_STRATEGIES)} (graph M7, hybrid M8, auto M9)."
+        )
+        raise typer.Exit(code=2)
+    ws = current_workspace()
+    if not ws.is_initialized:
+        console.print("Not initialized. Run init from this folder first.")
+        raise typer.Exit(code=1)
+    config = _load_workspace_config(ws)
+    questions_path = questions or ws.state_dir / "eval" / "questions.jsonl"
+    try:
+        with GraphStore.connect(config) as store:
+            if store.embedding_meta() is None:
+                console.print("No embeddings yet. Run init first.")
+                raise typer.Exit(code=1)
+            with console.status("Evaluating...") as spinner:
+                run = run_eval(
+                    ws,
+                    config,
+                    strategies=chosen,
+                    questions_path=questions_path,
+                    sample=sample,
+                    store=store,
+                    emb=embedder(config),
+                    answer_llm=chat_model(config, "answer"),
+                    judge_llm=chat_model(config, "judge"),
+                    on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),
+                )
+    except (StoreError, ModelError, DatasetError) as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from e
+
+    table = Table(show_header=True, header_style="bold")
+    for col in (
+        "Strategy",
+        "Recall@5",
+        "MRR",
+        "Correct",
+        "Faithful",
+        "Cite acc.",
+        "Refusal ok",
+        "False refusal",
+        "p50 s",
+    ):
+        table.add_column(col)
+    for strategy, v in run.summary.items():
+        o = v["overall"]
+        keys = (
+            "recall_at_5",
+            "mrr",
+            "correctness",
+            "faithfulness",
+            "citation_accuracy",
+            "correct_refusal",
+            "false_refusal",
+            "p50_seconds",
+        )
+        table.add_row(strategy, *("-" if o[k] is None else f"{o[k]:.2f}" for k in keys))
+    console.print(table)
+    for w in run.warnings:
+        console.print(f"[yellow]Warning:[/yellow] {escape(w)}", highlight=False)
+    console.print(f"Report: {run.run_dir / 'report.md'}")
 
 
 @app.command()
