@@ -265,8 +265,8 @@ def ask(
                 llm_id=model_id(config.models.answer),
                 top_k=config.retrieval.top_k,
                 strategy=strategy.value,
-                cypher_llm=chat_model(config, "agent")
-                if strategy in (Strategy.graph, Strategy.hybrid)
+                agent_llm=chat_model(config, "agent")
+                if strategy in (Strategy.graph, Strategy.hybrid, Strategy.auto)
                 else None,
             )
     except (StoreError, ModelError) as e:
@@ -393,7 +393,7 @@ def eval_cmd(
     if pending:
         console.print(
             f"[yellow]Not implemented yet: {', '.join(pending)}.[/yellow] "
-            f"Available: {', '.join(IMPLEMENTED_STRATEGIES)} (auto M9)."
+            f"Available: {', '.join(IMPLEMENTED_STRATEGIES)} (lightrag M11)."
         )
         raise typer.Exit(code=2)
     ws = current_workspace()
@@ -418,8 +418,8 @@ def eval_cmd(
                     emb=embedder(config),
                     answer_llm=None if extraction_only else chat_model(config, "answer"),
                     judge_llm=None if extraction_only else chat_model(config, "judge"),
-                    cypher_llm=chat_model(config, "agent")
-                    if {"graph", "hybrid"} & set(chosen)
+                    agent_llm=chat_model(config, "agent")
+                    if {"graph", "hybrid", "auto"} & set(chosen)
                     else None,
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),
                     extraction_only=extraction_only,

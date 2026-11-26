@@ -574,6 +574,18 @@ rewrite -> classify -> plan -> retrieve -> check_evidence --ok--> answer
 - **trace**: every step, tool call, Cypher query, and token count is
   recorded and shown by `--trace` and `/why`.
 
+Implemented in M9 (`agent.py`):
+
+- classify and the plan override are one structured call; the plan is the
+  default policy unless the classifier gives an override with a reason.
+- check_evidence returns `enough`, what is `missing`, and up to two search
+  queries; replan adds a vector search for each and checks again.
+- When the evidence check still fails after two replans, the agent refuses
+  without calling the answer model.
+- rewrite needs chat history, so it arrives with chat in M10.
+- The trace lists each step with its timing, and the agent's token count is
+  added to the answer's in eval.
+
 ## 8. Model Layer
 
 One config section per role. `models.py` maps each role's provider to a

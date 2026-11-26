@@ -91,20 +91,35 @@ def ask(
     llm_id: str,
     top_k: int,
     strategy: str = "vector",
-    cypher_llm: BaseChatModel | None = None,
+    agent_llm: BaseChatModel | None = None,
 ) -> AnswerResult:
     """Retrieve with the given strategy and answer with citations.
 
-    cypher_llm writes Text2Cypher queries for the graph strategy; without it the graph
-    strategy uses templates only.
+    agent_llm is the agent role's model: it writes Text2Cypher queries for the graph
+    strategies and runs the auto strategy's agent. Without it, graph retrieval uses
+    templates only.
     """
+    if strategy == "auto":
+        from .agent import run_agent  # the agent imports this module
+
+        if agent_llm is None:
+            raise ValueError("the auto strategy needs the agent model")
+        return run_agent(
+            question,
+            store=store,
+            emb=emb,
+            llm=llm,
+            llm_id=llm_id,
+            agent_llm=agent_llm,
+            top_k=top_k,
+        )
     t0 = time.perf_counter()
     facts: list[str] = []
     paths: list[str] = []
     if strategy in ("graph", "hybrid"):
         # Hybrid draws twice as many candidates from each side before fusing.
         pool = top_k * 2 if strategy == "hybrid" else top_k
-        g = graph_retrieve(store, question, pool, cypher_llm)
+        g = graph_retrieve(store, question, pool, agent_llm)
         paths = g.paths
         if strategy == "hybrid":
             vector_hits = vector_search(store, emb, question, pool)
@@ -142,9 +157,18 @@ def ask(
         "llm": {"model": llm_id, "usage": generated["usage"]},
         "seconds": {"retrieval": round(t1 - t0, 2), "answer": round(t2 - t1, 2)},
     }
-    if strategy not in ("vector", "graph", "hybrid"):
-        trace["note"] = f"strategy '{strategy}' falls back to vector until it is implemented"
+    return finalize(question, strategy, hits, generated, trace, paths)
 
+
+def finalize(
+    question: str,
+    strategy: str,
+    hits: list[ChunkHit],
+    generated: dict,
+    trace: dict,
+    paths: list[str],
+) -> AnswerResult:
+    """Turn a generated answer into a result: refusal, or cleaned answer and citations."""
     if generated["refused"]:
         return AnswerResult(question, strategy, "", True, [], hits, trace=trace, graph_paths=paths)
 

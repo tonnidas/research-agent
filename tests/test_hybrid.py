@@ -39,7 +39,7 @@ def test_render_facts_keeps_only_facts_with_included_passages():
 def test_hybrid_ask_fuses_graph_and_vector(monkeypatch):
     pools = {}
 
-    def fake_graph(store, question, k, cypher_llm):
+    def fake_graph(store, question, k, agent_llm):
         pools["graph"] = k
         return GraphResult(
             hits=[hit("g:1:0"), hit("s:1:0")],
