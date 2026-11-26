@@ -44,7 +44,7 @@ from several papers. That is what this tool adds.
 ### Non-goals (v1)
 
 - User accounts, multi-user hosting, or network-exposed services. The
-  FastAPI service and web UIs added in M13 are local, single-user, and bound
+  FastAPI service and web UIs added in M12 are local, single-user, and bound
   to `127.0.0.1`.
 - Cloud deployment.
 - Corpora outside graph machine learning.
@@ -652,12 +652,12 @@ bedrock:   { region: null, profile: null }   # null: AWS_REGION / AWS_PROFILE
 
 ### Corpus
 
-- About 100 graph-ML papers (graph contrastive learning, GNNs, graph
-  attention, graph embedding), seeded from the author's own papers and the
-  papers they cite.
-- Development starts with 5 papers, then 30, then 100.
-- Current corpus: 30 papers. The 5 seed papers plus 25 on GNN architectures,
-  node embeddings, graph self-supervised learning, and benchmarks.
+- About 50 graph-ML papers (graph contrastive learning, GNNs, graph
+  attention, graph embedding, graph transformers).
+- Development starts with 5 papers, then 30, then 50.
+- Current corpus: 50 papers. The 5 seed papers plus 45 on GNN architectures,
+  node embeddings, graph self-supervised learning, graph transformers, and
+  benchmarks.
 
 ### Benchmark questions
 
@@ -677,7 +677,7 @@ bedrock:   { region: null, profile: null }   # null: AWS_REGION / AWS_PROFILE
 
 - Target 80 hand-checked questions, about 16 per type: `lookup`,
   `multi_hop`, `aggregation`, `comparison`, `unanswerable`.
-  Current: 40 questions, 8 per type.
+  Current: 80 questions, 16 per type.
 - Corpus-wide questions ("which papers in the corpus...") must be rechecked
   when papers are added. q09 and q10 were narrowed to named papers when the
   corpus grew to 30.
@@ -922,26 +922,17 @@ surprised you.
 
 ### M11: Full Benchmark and Experiments
 
-- **Build:** corpus to 100 papers, benchmark to 80 questions, extraction gold
+- **Build:** corpus to 50 papers, benchmark to 80 questions, extraction gold
   set to 20 papers, LightRAG baseline, hop-depth and resolution ablations,
   judge agreement check.
 - **Done when:** `report.md` covers every experiment in section 9.
 - **Learn:** experiment design, ablations, reporting negative results.
 
-### M12: Packaging and Write-Up
+### M12: FastAPI Service and Streamlit and Gradio Front Ends
 
-- **Build:** `sync`, `export`, README with setup, tests passing, a terminal
-  recording of a demo, a short write-up of design decisions, results, and
-  limitations.
-- **Done when:** a fresh clone reaches a working `chat` by following the
-  README alone.
-- **Learn:** making a project reproducible for someone else.
-
-### M13: FastAPI Service and Streamlit and Gradio Front Ends
-
-- **Build:** `serve` command with the endpoints in section 2.4, shared
-  Pydantic schemas, background sync jobs, and API tests with FastAPI's test
-  client. Then the `ui` command, a Streamlit app (Library, Ask, Explore,
+- **Build:** `sync`, then the `serve` command with the endpoints in section
+  2.4, shared Pydantic schemas, background sync jobs, and API tests with
+  FastAPI's test client. Then the `ui` command, a Streamlit app (Library, Ask, Explore,
   Evaluation pages), and a Gradio chat demo, both calling the API. Update the
   README and record the demo through the UI.
 - **Done when:** in the Streamlit app, a user can upload a PDF, sync it, ask
@@ -951,3 +942,12 @@ surprised you.
 - **Learn:** designing an API over an existing core, long-running jobs
   behind HTTP, keeping UI code thin, Streamlit session state and reruns,
   Gradio components.
+
+### M13: Packaging and Write-Up
+
+- **Build:** `export`, README with setup, tests passing, a terminal
+  recording of a demo, a short write-up of design decisions, results, and
+  limitations.
+- **Done when:** a fresh clone reaches a working `chat` by following the
+  README alone.
+- **Learn:** making a project reproducible for someone else.

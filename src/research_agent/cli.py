@@ -607,13 +607,13 @@ def eval_cmd(
 @app.command()
 def export(fmt: ExportFormat = typer.Option(ExportFormat.csv, "--format")) -> None:
     """Export the graph to CSV or GraphML."""
-    _not_implemented("M12")
+    _not_implemented("M13")
 
 
 @app.command()
 def serve(port: int = typer.Option(8000, "--port")) -> None:
     """Start the local FastAPI service on 127.0.0.1."""
-    _not_implemented("M13")
+    _not_implemented("M12")
 
 
 @app.command()
@@ -623,4 +623,4 @@ def ui(
     api_url: str = typer.Option("http://127.0.0.1:8000", "--api-url"),
 ) -> None:
     """Start the Streamlit app or the Gradio demo."""
-    _not_implemented("M13")
+    _not_implemented("M12")
