@@ -61,10 +61,7 @@ def _fingerprints(sha256: str, config: Config) -> dict[str, str]:
     embed_fp = f"{chunk_fp}|embed={EMBED_VERSION}|model={model_id(config.models.embeddings)}"
     metadata_fp = f"{parse_fp}|metadata={METADATA_VERSION}"
     x = config.extraction
-    extract_fp = (
-        f"{chunk_fp}|extract={EXTRACT_VERSION}|model={model_id(config.models.extractor)}"
-        f"|kinds={','.join(sorted(x.section_kinds))}"
-    )
+    extract_fp = f"{chunk_fp}|extract={EXTRACT_VERSION}|kinds={','.join(sorted(x.section_kinds))}"
     return {
         "parse": parse_fp,
         "chunk": chunk_fp,
@@ -235,6 +232,7 @@ def _citation_inputs(ws: Workspace, manifest: Manifest, present: set[str]) -> di
 def _resolve_and_write(ws, config, manifest, present, resources, refresh, report) -> None:
     """Resolve entities across the corpus, then write each paper whose graph is stale."""
     papers: dict[str, list[ChunkExtraction]] = {}
+    extracted_by: dict[str, dict[str, str]] = {}
     for key in sorted(present):
         entry = manifest.papers.get(key) or {}
         pid = entry.get("paper_id")
@@ -245,6 +243,7 @@ def _resolve_and_write(ws, config, manifest, present, resources, refresh, report
             continue
         cache = json.loads(path.read_text())
         papers[pid] = [ChunkExtraction.from_dict(v["result"]) for v in cache.values()]
+        extracted_by[pid] = {cid: v.get("model", "unknown") for cid, v in cache.items()}
     all_extractions = [x for xs in papers.values() for x in xs]
 
     r = config.resolution
@@ -254,29 +253,25 @@ def _resolve_and_write(ws, config, manifest, present, resources, refresh, report
             for c in json.loads((ws.chunks_dir / cache_name(pid)).read_text()):
                 chunk_texts[c["id"]] = c["text"]
         decisions_path = ws.state_dir / "cache" / "resolution.json"
-        model = model_id(config.models.extractor)
         stored = json.loads(decisions_path.read_text()) if decisions_path.exists() else {}
-        same_setup = stored.get("version") == RESOLVE_VERSION and stored.get("model") == model
+        same_setup = stored.get("version") == RESOLVE_VERSION
         decisions = stored.get("decisions", {}) if same_setup and refresh != "resolve" else {}
         _, emb = resources.open()
         resolution = resolve(
             all_extractions,
             chunk_texts,
             embed=emb.embed_documents if r.llm_confirm else None,
-            llm=resources.extractor() if r.llm_confirm else None,
+            llm=resources.extractor if r.llm_confirm else None,
             threshold=r.similarity_threshold,
             decision_cache=decisions,
         )
-        write_json_atomic(
-            decisions_path, {"version": RESOLVE_VERSION, "model": model, "decisions": decisions}
-        )
+        write_json_atomic(decisions_path, {"version": RESOLVE_VERSION, "decisions": decisions})
         write_json_atomic(ws.state_dir / "cache" / "resolution_merges.json", resolution.merges)
     else:
         resolution = identity(all_extractions)
     report.resolution = resolution.stats
 
     store = resources.store
-    extractor = model_id(config.models.extractor)
     for pid, extractions in papers.items():
         mapped = [apply(x, resolution) for x in extractions]
         aliases = {
@@ -287,11 +282,16 @@ def _resolve_and_write(ws, config, manifest, present, resources, refresh, report
         payload = {
             "extractions": [m.to_dict() for m in mapped],
             "aliases": {k: aliases[k] for k in sorted(used)},
+            "extracted_by": extracted_by[pid],
         }
         fingerprint = _hash(json.dumps(payload, sort_keys=True))
         if refresh == "resolve" or store.paper_extract_fp(pid) != fingerprint:
             store.write_extraction(
-                pid, payload["extractions"], extractor, fingerprint, payload["aliases"]
+                pid,
+                payload["extractions"],
+                payload["extracted_by"],
+                fingerprint,
+                payload["aliases"],
             )
             report.papers_written += 1
 
@@ -313,7 +313,8 @@ def _extract_paper(
     title = entry["stats"].get("title", "")
     results = []
     for i, chunk in enumerate(chunks, start=1):
-        cache_key = _hash(f"{EXTRACT_VERSION}|{model}|{title}|{chunk['text']}")
+        # The model is recorded, not keyed: switching models keeps existing results.
+        cache_key = _hash(f"{EXTRACT_VERSION}|{title}|{chunk['text']}")
         hit = cache.get(chunk["id"])
         if use_cache and hit and hit["key"] == cache_key:
             results.append(ChunkExtraction.from_dict(hit["result"]))
@@ -321,7 +322,7 @@ def _extract_paper(
         on_chunk(i, len(chunks))
         result = extract_chunk(resources.extractor(), chunk, entry["paper_id"], title)
         if not result.skipped:  # unparseable output is retried on the next run
-            cache[chunk["id"]] = {"key": cache_key, "result": result.to_dict()}
+            cache[chunk["id"]] = {"key": cache_key, "model": model, "result": result.to_dict()}
             write_json_atomic(extraction_path, cache)
         results.append(result)
     # Drop entries for chunks that no longer exist. Written even when empty, since the

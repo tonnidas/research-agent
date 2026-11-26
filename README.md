@@ -6,12 +6,12 @@ questions that span many papers. Every answer cites the passages it used and
 shows the graph path behind it, or says the corpus does not support an
 answer.
 
-**Status:** in development. Working so far (M0 to M7 in [spec.md](spec.md)):
+**Status:** in development. Working so far (M0 to M8 in [spec.md](spec.md)):
 `doctor`; `init` and `status` for every build stage (parse, chunk, embed,
-metadata, extract, resolve); `ask` with vector or graph retrieval and cited
-answers; `explore` with an HTML graph view; and `eval` for both strategies and
-for extraction quality. Other commands and strategies print which milestone
-adds them.
+metadata, extract, resolve); `ask` with vector, graph, or hybrid retrieval and
+cited answers; `explore` with an HTML graph view; and `eval` for the three
+strategies and for extraction quality. Other commands and strategies print
+which milestone adds them.
 
 ## How It Works
 
@@ -24,8 +24,8 @@ question --> LangGraph agent --> vector + graph retrieval <-----------+
 
 - **Graph and vectors:** Neo4j stores entities, relationships, provenance,
   and chunk embeddings.
-- **Models:** local models through Ollama by default; Anthropic and OpenAI
-  can be configured per role.
+- **Models:** local models through Ollama by default; Anthropic, OpenAI,
+  Groq, and Amazon Bedrock can be configured per role.
 - **Interfaces:** a CLI, a local FastAPI service, and Streamlit and Gradio
   front ends.
 - **Evaluation:** a benchmark comparing vector, graph, hybrid, and agent
@@ -84,7 +84,12 @@ question --> LangGraph agent --> vector + graph retrieval <-----------+
    ```bash
    export ANTHROPIC_API_KEY=...
    export OPENAI_API_KEY=...
+   export GROQ_API_KEY=...
    ```
+
+   Bedrock uses your AWS credentials instead of an API key. Set
+   `bedrock.region` and `bedrock.profile` in `config.yaml`, or leave them empty
+   to use `AWS_REGION` and `AWS_PROFILE`.
 
 ## Usage
 
@@ -106,7 +111,7 @@ python /path/to/research_agent/research_agent.py chat     # interactive session
 | `chat` | Multi-turn chat with citations and `/why` traces. |
 | `ask "<question>"` | One question; `--strategy`, `--json`, `--trace`. |
 | `explore "<entity>"` | Show an entity's neighborhood; `--html` for a graph view. |
-| `eval` | Run the benchmark and write a report. |
+| `eval` | Run the benchmark and write a report; `--resume <run-id>` continues an interrupted run. |
 | `export` | Export the graph to CSV or GraphML. |
 | `serve` | Start the local FastAPI service on `127.0.0.1:8000`. |
 | `ui` | Start the Streamlit app, or `--app gradio` for the chat demo. |

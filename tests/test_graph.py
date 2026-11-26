@@ -186,7 +186,7 @@ def test_graph_retrieve_follows_paths_to_evidence():
     assert [x.id for x in r.linked] == ["false-negatives"]
     assert r.paths[0].endswith("Dataset:Cora")
     assert "p1:5:0" in {h.id for h in r.hits}  # the EVALUATED_ON evidence
-    assert any(f.startswith("p1 EVALUATED_ON Cora") or "EVALUATED_ON Cora [" in f for f in r.facts)
+    assert any("EVALUATED_ON Cora" in f.text for f in r.facts)
     assert r.cypher is None
 
 

@@ -71,6 +71,38 @@ def chat_model(config: Config, role: str) -> BaseChatModel:
             temperature=0,
             max_tokens=ref.max_tokens,
         )
+    if ref.provider == "groq":
+        try:
+            from langchain_groq import ChatGroq
+        except ImportError as e:
+            raise _missing("langchain-groq", "Groq") from e
+        kwargs = {}
+        if ref.reasoning is False:
+            # GPT-OSS always reasons ("low" is its minimum); Qwen accepts "none".
+            low = "low" if ref.model.startswith("openai/gpt-oss") else "none"
+            kwargs["reasoning_effort"] = low
+        return ChatGroq(
+            model=ref.model,
+            api_key=_api_key(config, ref),
+            temperature=0,
+            max_tokens=ref.max_tokens,
+            # The SDK waits out 429s (retry-after <= 60 s); free-tier per-minute
+            # token limits need more than the default 2 retries during eval.
+            max_retries=6,
+            **kwargs,
+        )
+    if ref.provider == "bedrock":
+        try:
+            from langchain_aws import ChatBedrockConverse
+        except ImportError as e:
+            raise _missing("langchain-aws", "Bedrock") from e
+        return ChatBedrockConverse(
+            model_id=ref.model,
+            region_name=config.bedrock.region,
+            credentials_profile_name=config.bedrock.profile,
+            temperature=0,
+            max_tokens=ref.max_tokens,
+        )
     raise ModelError(f"unknown provider {ref.provider}")
 
 

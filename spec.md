@@ -36,7 +36,7 @@ from several papers. That is what this tool adds.
 - Build a knowledge graph from PDFs with provenance on every edge.
 - Answer questions with vector, graph, hybrid, or agent-selected retrieval.
 - Cite every claim, or refuse.
-- Swap LLM and embedding providers (local Ollama, Anthropic, OpenAI) through
+- Swap LLM and embedding providers (local Ollama, Anthropic, OpenAI, Groq, Bedrock) through
   config, with no code changes.
 - Measure retrieval and answer quality per strategy and question type, with a
   script that regenerates the report.
@@ -116,6 +116,8 @@ All commands are `python research_agent.py <command>`.
   - `--sample N`: run a random subset for quick checks.
   - `--extraction-only`: score extraction against `eval/gold_edges.jsonl`
     without answering questions.
+  - `--resume <run-id>`: continue an interrupted run. Results already in its
+    `results.jsonl` are kept; only missing question and strategy pairs run.
 - **`export`**: write the graph to CSV or GraphML (`--format csv|graphml`).
 - **`serve`**: start the local FastAPI service on the current work
   directory (section 2.4).
@@ -356,8 +358,17 @@ Every extracted relationship carries:
 - `support`: the number of those chunks. Self-reported LLM confidence scores
   are poorly calibrated, so the count of independent supporting passages is
   used instead.
-- `extractor`: model ID, for example `ollama/gemma4:12b-mlx`. The prompt
-  version is part of the stage fingerprint in the manifest.
+
+Each extracted Chunk carries `extracted_by`, the model ID that produced its
+extraction, for example `ollama/gemma4:12b-mlx`. Edges are shared across
+chunks, so an edge's models are those of its `source_chunk_ids`.
+
+Changing a model never invalidates stored LLM work. Cache keys and stage
+fingerprints include inputs and prompt versions, not model IDs, so existing
+extractions and merge decisions are kept and only new LLM calls use the new
+model. `--stage extract` or `--stage resolve` redoes that work with the
+current model. Embeddings are the exception: vectors from different models
+are not comparable, so changing the embedding model re-embeds the corpus.
 
 An edge with no `source_chunk_ids` is never written. This rule is what makes
 graph answers citable.
@@ -509,9 +520,11 @@ sees chunks, so citations always point to real text.
      chunk, which holds the author list. The top k chunks are the passages.
   7. **Graph facts:** each relationship on the kept paths is listed for the
      answer step with the passage numbers that state it, so the model can
-     connect papers while still citing passages.
-- **hybrid**: run vector and graph, merge with reciprocal rank fusion
-  (`score = sum(1 / (60 + rank))`), keep the top k.
+     connect papers while still citing passages. Facts whose passages are
+     not among the top k are dropped, so every fact shown is citable.
+- **hybrid**: run vector and graph with 2k candidates each, merge with
+  reciprocal rank fusion (`score = sum(1 / (60 + rank))`), keep the top k.
+  The trace records each chunk's rank in each list.
 - **auto**: the agent chooses (section 7).
 
 ### Answer and citation rules
@@ -524,6 +537,10 @@ sees chunks, so citations always point to real text.
 - If retrieval returns nothing relevant, or the evidence check fails twice,
   the tool refuses: it states that the corpus does not support an answer and
   lists the closest entities or passages it found.
+- A refusal is an answer whose first word is `NOT_SUPPORTED`; an explanation
+  after it is allowed.
+- Bracketed labels that cite no passage, such as `[Graph facts]`, are
+  removed and reported as a warning.
 
 ## 7. Agent
 
@@ -556,10 +573,12 @@ rewrite -> classify -> plan -> retrieve -> check_evidence --ok--> answer
 ## 8. Model Layer
 
 One config section per role. `models.py` maps each role's provider to a
-LangChain chat model class (`ChatOllama`, `ChatAnthropic`, `ChatOpenAI`) and
+LangChain chat model class (`ChatOllama`, `ChatAnthropic`, `ChatOpenAI`,
+`ChatGroq`, `ChatBedrockConverse`) and
 builds the matching `neo4j-graphrag` LLM class where the library needs one.
-Hosted providers are optional extras: `pip install -e ".[anthropic]"` or
-`".[openai]"`.
+Hosted providers are optional extras: `pip install -e ".[anthropic]"`,
+`".[openai]"`, `".[groq]"`, or `".[bedrock]"`. Groq has no embeddings API, so embeddings
+stay on Ollama or OpenAI.
 
 ```yaml
 models:
@@ -576,9 +595,11 @@ extraction: { enabled: true, section_kinds: [abstract, introduction, method, bod
 resolution: { enabled: true, similarity_threshold: 0.88, llm_confirm: true }
 anthropic: { api_key_env: ANTHROPIC_API_KEY }
 openai:    { api_key_env: OPENAI_API_KEY }
+groq:      { api_key_env: GROQ_API_KEY }
+bedrock:   { region: null, profile: null }   # null: AWS_REGION / AWS_PROFILE
 ```
 
-- Supported providers in v1: `ollama`, `anthropic`, `openai`.
+- Supported providers in v1: `ollama`, `anthropic`, `openai`, `groq`, `bedrock`.
 - API keys come from environment variables only, never from the config file.
 - Cloud subscriptions such as ChatGPT, Codex CLI, or Claude Code are not APIs
   this tool can call. Hosted providers need API keys.
@@ -600,6 +621,8 @@ openai:    { api_key_env: OPENAI_API_KEY }
   attention, graph embedding), seeded from the author's own papers and the
   papers they cite.
 - Development starts with 5 papers, then 30, then 100.
+- Current corpus: 30 papers. The 5 seed papers plus 25 on GNN architectures,
+  node embeddings, graph self-supervised learning, and benchmarks.
 
 ### Benchmark questions
 
@@ -619,6 +642,10 @@ openai:    { api_key_env: OPENAI_API_KEY }
 
 - Target 80 hand-checked questions, about 16 per type: `lookup`,
   `multi_hop`, `aggregation`, `comparison`, `unanswerable`.
+  Current: 40 questions, 8 per type.
+- Corpus-wide questions ("which papers in the corpus...") must be rechecked
+  when papers are added. q09 and q10 were narrowed to named papers when the
+  corpus grew to 30.
 - Questions are written against the corpus, then checked by hand against the
   source papers.
 

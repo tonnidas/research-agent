@@ -49,8 +49,7 @@ def test_status_requires_init(tmp_path, monkeypatch):
 def test_stub_commands_exit_not_implemented(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     for args in (
-        ["ask", "q", "--strategy", "hybrid"],
-        ["eval", "--strategies", "vector,hybrid"],
+        ["eval", "--strategies", "vector,auto"],
         ["serve"],
         ["ui"],
     ):

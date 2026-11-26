@@ -48,3 +48,33 @@ def test_workspace_create_is_idempotent(tmp_path):
     ws.config_path.write_text("chunking: {target_tokens: 300}\n")
     assert ws.create() is False
     assert "300" in ws.config_path.read_text()
+
+
+def test_groq_chat_model_disables_reasoning(monkeypatch):
+    from research_agent.config import ModelRef
+    from research_agent.models import ModelError, chat_model
+
+    config = Config()
+    config.models.judge = ModelRef(provider="groq", model="qwen/qwen3.8-27b", reasoning=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(ModelError, match="GROQ_API_KEY"):
+        chat_model(config, "judge")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    llm = chat_model(config, "judge")
+    assert llm.model_name == "qwen/qwen3.8-27b"
+    assert llm.reasoning_effort == "none"
+    config.models.judge = ModelRef(provider="groq", model="openai/gpt-oss-120b", reasoning=False)
+    assert chat_model(config, "judge").reasoning_effort == "low"
+
+
+def test_bedrock_chat_model_uses_config_region():
+    from research_agent.config import ModelRef
+    from research_agent.models import chat_model
+
+    config = Config()
+    config.bedrock.region = "us-west-2"
+    config.models.answer = ModelRef(provider="bedrock", model="some.model-v1:0", max_tokens=512)
+    llm = chat_model(config, "answer")
+    assert llm.model_id == "some.model-v1:0"
+    assert llm.region_name == "us-west-2"
+    assert llm.max_tokens == 512

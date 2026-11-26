@@ -10,6 +10,9 @@ from ..db import ChunkHit
 # Matches [3] and [1, 3].
 CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+# Bracketed labels used as if they were citations, e.g. [Graph facts]. Markdown
+# links, [text](url), are left alone.
+_NON_PASSAGE_RE = re.compile(r"\s*\[([^\[\]\d][^\[\]]{0,40})\](?!\()")
 
 
 def pages(hit: ChunkHit) -> str:
@@ -31,6 +34,7 @@ class CitationCheck:
     cited: list[int]  # valid passage numbers, in order of first use
     invalid: list[int]  # numbers outside 1..n
     uncited_sentences: list[str]
+    non_passage: list[str]  # removed markers that cite no passage, e.g. "[Graph facts]"
 
 
 def check_citations(answer: str, num_passages: int) -> CitationCheck:
@@ -46,10 +50,12 @@ def check_citations(answer: str, num_passages: int) -> CitationCheck:
                 cited.append(n)
         return "".join(f"[{n}]" for n in good)
 
-    cleaned = CITATION_RE.sub(keep_valid, answer).strip()
+    non_passage = [f"[{m}]" for m in _NON_PASSAGE_RE.findall(answer)]
+    cleaned = _NON_PASSAGE_RE.sub("", answer)
+    cleaned = CITATION_RE.sub(keep_valid, cleaned).strip()
     uncited = [
         s
         for s in _SENTENCE_RE.split(cleaned)
         if s.strip() and len(s.split()) > 3 and not CITATION_RE.search(s)
     ]
-    return CitationCheck(cleaned, cited, invalid, uncited)
+    return CitationCheck(cleaned, cited, invalid, uncited, non_passage)

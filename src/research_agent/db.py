@@ -306,7 +306,7 @@ class GraphStore:
         self,
         paper_id: str,
         extractions: list[dict],
-        extractor: str,
+        extracted_by: dict[str, str],
         fingerprint: str,
         aliases: dict[str, list[str]] | None = None,
     ) -> None:
@@ -314,6 +314,8 @@ class GraphStore:
 
         Relationships are shared across papers; each keeps the chunk IDs that support it,
         so only this paper's chunk IDs are removed before the new ones are added.
+        extracted_by maps chunk ID to the model that extracted it; edge provenance is
+        source_chunk_ids, so the model is stored on the Chunk.
         """
         prefix = f"{paper_id}:"
         mentions: dict[str, list[dict]] = {label: [] for label in ENTITY_TYPES}
@@ -357,12 +359,14 @@ class GraphStore:
                     f"UNWIND $rows AS row MATCH (s:{src} {{id: row.s}}), (t:{dst} {{id: row.t}}) "
                     f"MERGE (s)-[r:{rtype}]->(t) "
                     "SET r.source_chunk_ids = coalesce(r.source_chunk_ids, []) + "
-                    "[c IN row.chunks WHERE NOT c IN coalesce(r.source_chunk_ids, [])], "
-                    "r.extractor = $extractor "
+                    "[c IN row.chunks WHERE NOT c IN coalesce(r.source_chunk_ids, [])] "
                     "SET r.support = size(r.source_chunk_ids)",
                     rows=rows,
-                    extractor=extractor,
                 )
+            tx.run(
+                "UNWIND $rows AS row MATCH (c:Chunk {id: row.id}) SET c.extracted_by = row.model",
+                rows=[{"id": cid, "model": m} for cid, m in sorted(extracted_by.items())],
+            )
             for label in ENTITY_TYPES:
                 tx.run(f"MATCH (e:{label}) WHERE NOT (e)-[:MENTIONED_IN]->() DETACH DELETE e")
             tx.run(

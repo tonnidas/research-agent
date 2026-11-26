@@ -88,17 +88,19 @@ def test_llm_confirms_candidates_and_decisions_are_cached():
     xs = [chunk("p1:0:0", ent("Method", "Infomax"), ent("Method", "Deep Graph Infomax"))]
     cache = {}
     judge = _Judge(same=True)
-    r = resolve(xs, {}, embed=_embed_same, llm=judge, decision_cache=cache)
+    r = resolve(xs, {}, embed=_embed_same, llm=lambda: judge, decision_cache=cache)
     assert r.mapping[("Method", "infomax")] is r.mapping[("Method", "deep-graph-infomax")]
     assert judge.calls == 1 and r.stats["llm"] == 1
-    again = _Judge(same=False)
-    resolve(xs, {}, embed=_embed_same, llm=again, decision_cache=cache)
-    assert again.calls == 0  # served from the cache
+
+    def no_model():
+        raise AssertionError("model built although every decision is cached")
+
+    resolve(xs, {}, embed=_embed_same, llm=no_model, decision_cache=cache)
 
 
 def test_llm_rejection_keeps_entities_apart():
     xs = [chunk("p1:0:0", ent("Method", "GraphSAGE-mean"), ent("Method", "GraphSAGE-pool"))]
-    r = resolve(xs, {}, embed=_embed_same, llm=_Judge(same=False))
+    r = resolve(xs, {}, embed=_embed_same, llm=lambda: _Judge(same=False))
     assert r.stats["entities"] == 2 and r.stats["llm_rejected"] == 1
 
 
@@ -134,5 +136,5 @@ def test_family_variants_are_not_sent_to_the_llm():
     assert not is_family_variant("Chebyshev", "Chebyshev filter")
     xs = [chunk("p1:0:0", ent("Method", "GCA"), ent("Method", "GCA-T"))]
     judge = _Judge(same=True)
-    r = resolve(xs, {}, embed=_embed_same, llm=judge)
+    r = resolve(xs, {}, embed=_embed_same, llm=lambda: judge)
     assert judge.calls == 0 and r.stats["family_rejected"] == 1

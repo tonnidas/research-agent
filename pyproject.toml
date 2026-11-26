@@ -25,6 +25,8 @@ dependencies = [
 [project.optional-dependencies]
 anthropic = ["langchain-anthropic>=1.0"]
 openai = ["langchain-openai>=1.0"]
+groq = ["langchain-groq>=1.0"]
+bedrock = ["langchain-aws>=1.0"]
 dev = [
     "pytest>=8",
     "ruff>=0.5",

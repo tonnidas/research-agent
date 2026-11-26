@@ -100,9 +100,32 @@ class Linked:
 
 
 @dataclass
+class Fact:
+    """A graph relationship (or Text2Cypher row) and the chunks that state it."""
+
+    text: str
+    chunk_ids: list[str] = field(default_factory=list)
+
+
+def render_facts(facts: list[Fact], hits: list[ChunkHit]) -> list[str]:
+    """Facts with the passage numbers of the given hits, for the answer prompt.
+
+    Facts with no supporting passage among the hits are dropped: the answer must
+    cite a passage for every claim, and models cite such facts anyway.
+    """
+    number = {h.id: i for i, h in enumerate(hits, start=1)}
+    out = []
+    for f in facts:
+        refs = "".join(f"[{number[c]}]" for c in f.chunk_ids if c in number)
+        if refs:
+            out.append(f"{f.text} {refs}")
+    return out
+
+
+@dataclass
 class GraphResult:
     hits: list[ChunkHit]
-    facts: list[str]
+    facts: list[Fact]
     paths: list[str]
     linked: list[Linked] = field(default_factory=list)
     cypher: str | None = None
@@ -333,21 +356,16 @@ def graph_retrieve(
 
     chosen = [c for c, _ in sorted(weight.items(), key=lambda cw: -cw[1])[:k]]
     hits = store.chunks_by_ids(chosen)
-    number = {h.id: i for i, h in enumerate(hits, start=1)}
 
     names = {n["id"]: n["name"] for _, p in top for n in p["nodes"]}
     facts, done = [], set()
     for _, p in top:
         for rel in p["rels"]:
             key = (rel["start"], rel["type"], rel["end"])
-            if key in done:
-                continue
-            done.add(key)
-            chunks = rel_chunks.get(key, [])
-            refs = "".join(f"[{number[c]}]" for c in chunks if c in number)
-            missing = "(supporting passage not included)" if chunks else "(no passage)"
-            facts.append(f"{_fact(rel, names)} {refs or missing}")
-    facts += [f"Query row: {r}" for r in rows[:20]]
+            if key not in done:
+                done.add(key)
+                facts.append(Fact(_fact(rel, names), rel_chunks.get(key, [])))
+    facts += [Fact(f"Query row: {r}") for r in rows[:20]]
 
     return GraphResult(
         hits=hits,

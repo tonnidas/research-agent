@@ -23,7 +23,7 @@ from .judge import judge_answer
 from .metrics import mean, percentile, recall_at_k, reciprocal_rank
 from .report import render_report
 
-IMPLEMENTED_STRATEGIES = ("vector", "graph")
+IMPLEMENTED_STRATEGIES = ("vector", "graph", "hybrid")
 RECALL_K = 5
 JUDGE_SAMPLE_SIZE = 20
 SEED = 0
@@ -174,7 +174,13 @@ def run_eval(
     on_progress: Callable[[int, int, str], None] | None = None,
     gold_edges_path: Path | None = None,
     extraction_only: bool = False,
+    resume: Path | None = None,
 ) -> EvalRun:
+    """Evaluate each question with each strategy and write a run directory.
+
+    resume continues an interrupted run: pairs already in its results.jsonl are kept
+    and only the missing ones are evaluated.
+    """
     unknown = [s for s in strategies if s not in IMPLEMENTED_STRATEGIES]
     if unknown:
         raise ValueError(
@@ -201,17 +207,36 @@ def run_eval(
         "top_k": config.retrieval.top_k,
     }
     started = datetime.now(UTC)
-    base = ws.state_dir / "eval" / "runs" / started.strftime("%Y%m%dT%H%M%SZ")
-    run_dir, n = base, 1
-    while run_dir.exists():  # two runs in the same second
-        run_dir, n = base.with_name(f"{base.name}-{n}"), n + 1
-    run_dir.mkdir(parents=True)
-
     records = []
+    if resume is not None:
+        run_dir = resume
+        if not (run_dir / "results.jsonl").exists():
+            raise ValueError(f"{run_dir} has no results.jsonl to resume")
+        for line in (run_dir / "results.jsonl").read_text().splitlines():
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:  # a line cut off when the run was killed
+                continue
+    else:
+        base = ws.state_dir / "eval" / "runs" / started.strftime("%Y%m%dT%H%M%SZ")
+        run_dir, n = base, 1
+        while run_dir.exists():  # two runs in the same second
+            run_dir, n = base.with_name(f"{base.name}-{n}"), n + 1
+        run_dir.mkdir(parents=True)
+
+    wanted = {(s, q.id) for s in strategies for q in questions}
+    records = [r for r in records if (r["strategy"], r["id"]) in wanted]
+    done = {(r["strategy"], r["id"]) for r in records}
     total = len(questions) * len(strategies)
+    # Rewrite the kept records, so a cut-off last line does not stay in the file.
     with (run_dir / "results.jsonl").open("w") as out:
+        for r in records:
+            out.write(json.dumps(r, ensure_ascii=False) + "\n")
+        out.flush()
         for strategy in strategies:
             for q in questions:
+                if (strategy, q.id) in done:
+                    continue
                 if on_progress:
                     on_progress(len(records) + 1, total, f"{strategy} {q.id}")
                 record = _evaluate_one(q, strategy, chunks_by_paper, deps)
@@ -245,6 +270,7 @@ def run_eval(
 
     meta = {
         "started_at": started.isoformat(timespec="seconds"),
+        "resumed": resume is not None,
         "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "questions_file": str(questions_path),
         "questions": len(questions),

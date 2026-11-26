@@ -194,6 +194,29 @@ def test_run_eval_end_to_end(tmp_path, fake_store, fake_embedder):
     assert run2.summary["vector"]["overall"]["questions"] == 1
     assert not any("same model" in w for w in run2.warnings)
 
+    # Resume: keep the first result, drop a cut-off line, evaluate only the missing one.
+    results = run.run_dir / "results.jsonl"
+    first = results.read_text().splitlines()[0]
+    results.write_text(first + '\n{"id": "u1", "strat')
+    calls = len(answer_llm.calls)
+    run3 = run_eval(
+        ws,
+        config,
+        strategies=["vector"],
+        questions_path=questions,
+        sample=None,
+        store=store,
+        emb=fake_embedder,
+        answer_llm=answer_llm,
+        judge_llm=judge,
+        resume=run.run_dir,
+    )
+    assert run3.run_dir == run.run_dir
+    assert len(answer_llm.calls) == calls + 1
+    lines = [json.loads(x) for x in results.read_text().splitlines()]
+    assert [r["id"] for r in lines] == ["a1", "u1"]
+    assert run3.summary["vector"]["overall"]["questions"] == 2
+
 
 def test_unimplemented_strategy_rejected(tmp_path):
     ws = Workspace(tmp_path)
@@ -202,7 +225,7 @@ def test_unimplemented_strategy_rejected(tmp_path):
         run_eval(
             ws,
             Config(),
-            strategies=["hybrid"],
+            strategies=["auto"],
             questions_path=tmp_path / "q.jsonl",
             sample=None,
             store=None,

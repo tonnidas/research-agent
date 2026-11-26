@@ -3,7 +3,7 @@ import json
 import pytest
 from conftest import FakeEmbedder, FakeExtractor, FakeStore, make_pdf, paper_pages
 
-from research_agent.config import Config
+from research_agent.config import Config, ModelRef
 from research_agent.db import EmbeddingMeta
 from research_agent.pipeline.run import BuildError, build, paper_statuses
 from research_agent.workspace import Manifest, Workspace
@@ -279,6 +279,19 @@ def test_extraction_cache_reused_unless_stage_forced(ws, run, fake_extractor):
     assert fake_extractor.calls == calls
     run(ws, stage="extract")  # the named stage calls the LLM again
     assert fake_extractor.calls == 2 * calls
+
+
+def test_model_change_keeps_existing_extraction(ws, run, fake_store, fake_extractor):
+    run(ws)
+    calls = fake_extractor.calls
+    assert set(fake_store.extracted_by.values()) == {"ollama/gemma4:12b-mlx"}
+    config = Config()
+    config.models.extractor = ModelRef(provider="groq", model="qwen/qwen3.8-27b")
+    report = run(ws, config)
+    assert fake_extractor.calls == calls
+    assert report.ran == NONE
+    # Results keep the model that produced them.
+    assert set(fake_store.extracted_by.values()) == {"ollama/gemma4:12b-mlx"}
 
 
 def test_extraction_resumes_mid_paper(ws, run, fake_extractor):

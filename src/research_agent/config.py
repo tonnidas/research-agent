@@ -8,8 +8,9 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-Provider = Literal["ollama", "anthropic", "openai"]
-HOSTED_PROVIDERS: tuple[Provider, ...] = ("anthropic", "openai")
+Provider = Literal["ollama", "anthropic", "openai", "groq", "bedrock"]
+# Providers that authenticate with an API key. Bedrock uses AWS credentials instead.
+HOSTED_PROVIDERS: tuple[Provider, ...] = ("anthropic", "openai", "groq")
 
 
 class _Strict(BaseModel):
@@ -55,6 +56,12 @@ class OllamaSettings(_Strict):
 
 class HostedSettings(_Strict):
     api_key_env: str
+
+
+class BedrockSettings(_Strict):
+    # None uses the AWS SDK defaults: AWS_REGION / AWS_PROFILE, then ~/.aws/config.
+    region: str | None = None
+    profile: str | None = None
 
 
 class Chunking(_Strict):
@@ -123,6 +130,8 @@ class Config(_Strict):
     openai: HostedSettings = Field(
         default_factory=lambda: HostedSettings(api_key_env="OPENAI_API_KEY")
     )
+    groq: HostedSettings = Field(default_factory=lambda: HostedSettings(api_key_env="GROQ_API_KEY"))
+    bedrock: BedrockSettings = Field(default_factory=BedrockSettings)
     chunking: Chunking = Field(default_factory=Chunking)
     retrieval: Retrieval = Field(default_factory=Retrieval)
     metadata: Metadata = Field(default_factory=Metadata)

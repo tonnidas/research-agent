@@ -164,8 +164,9 @@ class FakeStore:
     def paper_extract_fp(self, paper_id):
         return self.extract_fps.get(paper_id)
 
-    def write_extraction(self, paper_id, extractions, extractor, fingerprint, aliases=None):
+    def write_extraction(self, paper_id, extractions, extracted_by, fingerprint, aliases=None):
         self.extractions[paper_id] = extractions
+        self.extracted_by = {**getattr(self, "extracted_by", {}), **extracted_by}
         self.extract_fps[paper_id] = fingerprint
         self.writes = getattr(self, "writes", 0) + 1
         for x in extractions:

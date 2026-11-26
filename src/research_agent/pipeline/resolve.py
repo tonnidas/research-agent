@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from langchain_core.language_models import BaseChatModel
@@ -186,7 +187,7 @@ def resolve(
     chunk_texts: dict[str, str],
     *,
     embed=None,
-    llm: BaseChatModel | None = None,
+    llm: Callable[[], BaseChatModel] | None = None,
     threshold: float = 0.88,
     max_candidates: int = 3,
     decision_cache: dict | None = None,
@@ -194,6 +195,7 @@ def resolve(
     """Map every extracted (label, id) to a canonical entity.
 
     embed(names) -> vectors and llm are optional; without them only rules apply.
+    llm() returns the model; it is called only when a decision is not cached.
     decision_cache maps "label|name a|name b" to a bool and is updated in place.
     """
     decision_cache = {} if decision_cache is None else decision_cache
@@ -242,7 +244,7 @@ def resolve(
 
     # 2-3. Embedding candidates, confirmed by the LLM.
     if embed is not None and llm is not None:
-        structured = llm.with_structured_output(_Decision, method="json_schema")
+        structured = None
         for label in ENTITY_TYPES:
             groups = sorted({uf.find(k) for k in counts if k[0] == label})
             if len(groups) < 2:
@@ -266,6 +268,8 @@ def resolve(
                 cache_key = f"{label}|{a}|{b}"
                 if cache_key not in decision_cache:
                     stats["llm_calls"] += 1
+                    if structured is None:
+                        structured = llm().with_structured_output(_Decision, method="json_schema")
                     decision = structured.invoke(
                         [
                             ("system", DECIDE_PROMPT.format(label=label)),

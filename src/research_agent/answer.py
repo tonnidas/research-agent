@@ -10,7 +10,8 @@ from langchain_core.language_models import BaseChatModel
 from .db import ChunkHit, GraphStore
 from .models import Embedder
 from .retrieval.evidence import check_citations, format_evidence, pages
-from .retrieval.graph import graph_retrieve
+from .retrieval.graph import graph_retrieve, render_facts
+from .retrieval.hybrid import rrf
 from .retrieval.vector import vector_search
 
 NOT_SUPPORTED = "NOT_SUPPORTED"
@@ -75,7 +76,9 @@ def generate_answer(
         ]
     )
     text = message.content if isinstance(message.content, str) else str(message.content)
-    refused = text.strip().strip(".").upper() == NOT_SUPPORTED
+    # Some models add an explanation after the marker; the first word decides.
+    words = text.split()
+    refused = bool(words) and words[0].strip(".:,").upper() == NOT_SUPPORTED
     return {"text": text.strip(), "refused": refused, "usage": message.usage_metadata or {}}
 
 
@@ -98,11 +101,19 @@ def ask(
     t0 = time.perf_counter()
     facts: list[str] = []
     paths: list[str] = []
-    if strategy == "graph":
-        g = graph_retrieve(store, question, top_k, cypher_llm)
-        hits, facts, paths = g.hits, g.facts, g.paths
+    if strategy in ("graph", "hybrid"):
+        # Hybrid draws twice as many candidates from each side before fusing.
+        pool = top_k * 2 if strategy == "hybrid" else top_k
+        g = graph_retrieve(store, question, pool, cypher_llm)
+        paths = g.paths
+        if strategy == "hybrid":
+            vector_hits = vector_search(store, emb, question, pool)
+            hits, ranks = rrf({"vector": vector_hits, "graph": g.hits}, top_k)
+        else:
+            hits, ranks = g.hits, None
+        facts = render_facts(g.facts, hits)
         retrieval = {
-            "strategy": "graph",
+            "strategy": strategy,
             "top_k": top_k,
             "linked_entities": [f"{x.label}:{x.name}" for x in g.linked],
             "paths": paths,
@@ -111,6 +122,9 @@ def ask(
             "note": g.note,
             "hits": [h.id for h in hits],
         }
+        if ranks is not None:
+            retrieval["fusion"] = ranks
+            retrieval["embedding_model"] = emb.id
     else:
         hits = vector_search(store, emb, question, top_k)
         retrieval = {
@@ -128,7 +142,7 @@ def ask(
         "llm": {"model": llm_id, "usage": generated["usage"]},
         "seconds": {"retrieval": round(t1 - t0, 2), "answer": round(t2 - t1, 2)},
     }
-    if strategy not in ("vector", "graph"):
+    if strategy not in ("vector", "graph", "hybrid"):
         trace["note"] = f"strategy '{strategy}' falls back to vector until it is implemented"
 
     if generated["refused"]:
@@ -138,6 +152,11 @@ def ask(
     warnings = []
     if check.invalid:
         warnings.append(f"removed citations to passages that do not exist: {check.invalid}")
+    if check.non_passage:
+        labels = ", ".join(sorted(set(check.non_passage)))
+        warnings.append(
+            f"removed {len(check.non_passage)} citation(s) that name no passage: {labels}"
+        )
     if not check.cited:
         warnings.append("the answer cites no passages")
     elif check.uncited_sentences:

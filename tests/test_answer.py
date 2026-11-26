@@ -72,6 +72,14 @@ def test_refusal(fake_store, fake_embedder):
     assert result.retrieved  # closest passages are still reported
 
 
+def test_refusal_with_explanation(fake_store, fake_embedder):
+    store = loaded_store(fake_store, fake_embedder)
+    result, _ = run_ask(store, fake_embedder, f"{NOT_SUPPORTED}\n\nThe passages do not say.")
+    assert result.refused
+    result, _ = run_ask(store, fake_embedder, f"GRACE is not {NOT_SUPPORTED} here [1].")
+    assert not result.refused
+
+
 def test_empty_index_refuses_without_llm_call(fake_store, fake_embedder):
     result, llm = run_ask(fake_store, fake_embedder, "should not be used")
     assert result.refused
@@ -83,6 +91,14 @@ def test_check_citations_parses_lists():
     assert check.answer == "A is true [1][2]. B is true [2]. C ."
     assert check.cited == [1, 2]
     assert check.invalid == [3]
+
+
+def test_check_citations_removes_non_passage_markers():
+    answer = "Datasets:\n- Cora [1]\n- Wiki-CS [Graph facts]\nSee [the docs](http://x)."
+    check = check_citations(answer, num_passages=2)
+    assert check.non_passage == ["[Graph facts]"]
+    assert check.answer == "Datasets:\n- Cora [1]\n- Wiki-CS\nSee [the docs](http://x)."
+    assert check.cited == [1]
 
 
 def test_format_evidence_numbers_passages(fake_store, fake_embedder):
