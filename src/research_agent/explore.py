@@ -106,7 +106,18 @@ def grouped(nb: Neighborhood) -> dict[str, list[tuple[dict, Edge]]]:
     return dict(sorted(groups.items()))
 
 
+def neighborhood_from_dict(data: dict) -> Neighborhood:
+    """Rebuild a Neighborhood from the API's JSON (the UIs render it)."""
+    nodes = {n["id"]: n for n in data["nodes"]}
+    nodes.setdefault(data["center"]["id"], data["center"])
+    return Neighborhood(data["center"], nodes, [Edge(**e) for e in data["edges"]])
+
+
 def write_html(nb: Neighborhood, path: Path) -> None:
+    path.write_text(to_html(nb))
+
+
+def to_html(nb: Neighborhood) -> str:
     from pyvis.network import Network
 
     net = Network(height="800px", width="100%", directed=True, cdn_resources="in_line")
@@ -124,7 +135,7 @@ def write_html(nb: Neighborhood, path: Path) -> None:
             tooltip += f"\n{e.evidence}\n({', '.join(e.chunk_ids[:3])})"
         net.add_edge(e.start, e.end, label=e.type, title=html.escape(tooltip))
     net.toggle_physics(True)
-    path.write_text(net.generate_html())
+    return net.generate_html()
 
 
 def safe_filename(name: str) -> str:

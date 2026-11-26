@@ -1,0 +1,64 @@
+"""Background sync jobs. One sync runs at a time: two builds would race on the manifest."""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC, datetime
+
+from .schemas import JobOut
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class JobBusy(Exception):
+    """A sync is already queued or running."""
+
+
+class Jobs:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._jobs: dict[str, JobOut] = {}
+
+    def get(self, job_id: str) -> JobOut | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return job.model_copy() if job else None
+
+    def start_sync(self, run: Callable[[Callable[[str], None]], object]) -> JobOut:
+        """Start run(on_file) in a thread; it returns a BuildReport."""
+        with self._lock:
+            if any(j.state in ("queued", "running") for j in self._jobs.values()):
+                raise JobBusy("a sync is already running")
+            job = JobOut(id=uuid.uuid4().hex[:12], kind="sync", state="queued", created_at=_now())
+            self._jobs[job.id] = job
+
+        def on_file(key: str) -> None:
+            with self._lock:
+                if job.current is not None:
+                    job.files_done += 1
+                job.current = key
+
+        def work() -> None:
+            with self._lock:
+                job.state = "running"
+            try:
+                report = run(on_file)
+            except Exception as e:  # reported to the client through GET /jobs/{id}
+                with self._lock:
+                    job.state, job.error = "failed", f"{type(e).__name__}: {e}"
+                    job.finished_at = _now()
+                return
+            with self._lock:
+                job.report = asdict(report)
+                job.state = "failed" if report.failed else "done"
+                job.current = None
+                job.files_done = report.files
+                job.finished_at = _now()
+
+        threading.Thread(target=work, name=f"sync-{job.id}", daemon=True).start()
+        return job.model_copy()

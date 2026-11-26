@@ -111,6 +111,12 @@ class FakeStore:
     def close(self):
         pass
 
+    def delete_paper(self, paper_id):
+        for d in (self.papers, self.chunks, self.metadata, self.extractions, self.extract_fps):
+            d.pop(paper_id, None)
+        self.citations = [c for c in self.citations if paper_id not in c[:2]]
+        self.deleted = getattr(self, "deleted", []) + [paper_id]
+
     def embedding_meta(self):
         return self.meta
 

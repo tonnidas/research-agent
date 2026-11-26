@@ -46,6 +46,8 @@ class BuildReport:
     graph: dict[str, int] = field(default_factory=dict)
     resolution: dict[str, int] | None = None
     papers_written: int = 0
+    # Files deleted from corpus/ whose papers sync removed from the graph.
+    removed: list[str] = field(default_factory=list)
 
 
 def _now() -> str:
@@ -548,3 +550,41 @@ def section_kind_counts(ws: Workspace) -> dict[str, int]:
         for chunk in json.loads(path.read_text()):
             counts[chunk["section_kind"]] = counts.get(chunk["section_kind"], 0) + 1
     return counts
+
+
+def sync(
+    ws: Workspace,
+    config: Config,
+    *,
+    on_file: Callable[[str], None] | None = None,
+    store_factory: Callable[[Config], GraphStore] | None = None,
+    **factories,
+) -> BuildReport:
+    """Apply corpus changes: delete papers whose files are gone, then build the rest.
+
+    New and changed files are handled by build, which skips unchanged ones.
+    """
+    ws.create()
+    manifest = Manifest.load(ws.manifest_path)
+    present = {ws.rel(p) for p in ws.corpus_files()}
+    gone = sorted(k for k in manifest.papers if k not in present)
+    if gone:
+        try:
+            store = (store_factory or GraphStore.connect)(config)
+        except StoreError as e:
+            raise BuildError(str(e)) from e
+        try:
+            for key in gone:
+                pid = manifest.papers[key].get("paper_id")
+                if pid:
+                    store.delete_paper(pid)
+                    caches = (ws.parsed_dir, ws.chunks_dir, ws.metadata_dir, ws.extraction_dir)
+                    for folder in caches:
+                        (folder / cache_name(pid)).unlink(missing_ok=True)
+                del manifest.papers[key]
+                manifest.save()
+        finally:
+            store.close()
+    report = build(ws, config, on_file=on_file, store_factory=store_factory, **factories)
+    report.removed = gone
+    return report

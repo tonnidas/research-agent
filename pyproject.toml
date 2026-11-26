@@ -21,6 +21,9 @@ dependencies = [
     "langchain-ollama>=1.0",
     "langgraph>=1.0",
     "pyvis>=0.3",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
@@ -28,9 +31,13 @@ anthropic = ["langchain-anthropic>=1.0"]
 openai = ["langchain-openai>=1.0"]
 groq = ["langchain-groq>=1.0"]
 bedrock = ["langchain-aws>=1.0"]
+ui = ["streamlit>=1.40", "gradio>=5"]
 dev = [
     "pytest>=8",
     "ruff>=0.5",
+    # The UI tests drive both apps.
+    "streamlit>=1.40",
+    "gradio>=5",
 ]
 
 [tool.setuptools.packages.find]

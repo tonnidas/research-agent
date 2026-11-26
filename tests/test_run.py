@@ -333,3 +333,35 @@ def test_resolution_disabled_keeps_every_name(ws, run):
     config.resolution.enabled = False
     report = run(ws, config)
     assert report.resolution["mentions"] == report.resolution["entities"]
+
+
+def test_sync_removes_deleted_files_and_builds_new_ones(
+    ws, fake_store, fake_embedder, fake_openalex, fake_extractor
+):
+    from research_agent.pipeline.run import sync
+    from research_agent.workspace import cache_name
+
+    factories = dict(
+        store_factory=lambda c: fake_store,
+        embedder_factory=lambda c: fake_embedder,
+        metadata_client_factory=lambda c: fake_openalex,
+        extractor_factory=lambda c: fake_extractor,
+    )
+    build(ws, Config(), **factories)
+    assert set(fake_store.papers) == {"2010.13902", "2006.04131"}
+
+    (ws.corpus_dir / "2010.13902.pdf").unlink()
+    make_pdf(ws.corpus_dir / "2101.00003.pdf", paper_pages())
+    report = sync(ws, Config(), **factories)
+
+    assert report.removed == ["corpus/2010.13902.pdf"]
+    assert fake_store.deleted == ["2010.13902"]
+    assert set(fake_store.papers) == {"2006.04131", "2101.00003"}
+    assert report.ran["parse"] == 1  # only the new file
+    manifest = Manifest.load(ws.manifest_path)
+    assert "corpus/2010.13902.pdf" not in manifest.papers
+    for folder in (ws.parsed_dir, ws.chunks_dir, ws.extraction_dir):
+        assert not (folder / cache_name("2010.13902")).exists()
+
+    again = sync(ws, Config(), **factories)
+    assert again.removed == [] and again.ran == NONE

@@ -50,14 +50,17 @@ class Turn:
     result: AnswerResult
 
 
-def rewrite_question(llm: BaseChatModel, turns: list[Turn], question: str) -> str:
-    """The question made standalone using recent turns; unchanged when there are none."""
-    if not turns:
+def rewrite_question(llm: BaseChatModel, history: list[tuple[str, str]], question: str) -> str:
+    """The question made standalone using recent (question, answer) pairs.
+
+    An empty answer means the turn was refused. Unchanged when there is no history.
+    """
+    if not history:
         return question
     lines = []
-    for t in turns[-REWRITE_TURNS:]:
-        answer = "(no answer)" if t.result.refused else t.result.answer[:REWRITE_ANSWER_CHARS]
-        lines.append(f"User: {t.standalone}\nAssistant: {answer}")
+    for asked, answer in history[-REWRITE_TURNS:]:
+        shown = answer[:REWRITE_ANSWER_CHARS] if answer else "(no answer)"
+        lines.append(f"User: {asked}\nAssistant: {shown}")
     out = llm.with_structured_output(_Standalone, method="json_schema").invoke(
         [
             ("system", REWRITE_PROMPT),
@@ -81,7 +84,8 @@ class ChatSession:
         return self.turns[-1] if self.turns else None
 
     def ask_question(self, question: str) -> Turn:
-        standalone = rewrite_question(self.rewrite_llm, self.turns, question)
+        history = [(t.standalone, "" if t.result.refused else t.result.answer) for t in self.turns]
+        standalone = rewrite_question(self.rewrite_llm, history, question)
         result = self.ask(standalone, self.strategy)
         result.trace["rewrite"] = {"original": question, "standalone": standalone}
         turn = Turn(question, standalone, self.strategy, result)

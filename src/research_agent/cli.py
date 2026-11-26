@@ -27,6 +27,9 @@ from .pipeline.run import (
     paper_statuses,
     section_kind_counts,
 )
+from .pipeline.run import (
+    sync as run_sync,
+)
 from .retrieval.evidence import pages
 from .retrieval.search import Search
 from .workspace import Workspace, current_workspace
@@ -39,6 +42,9 @@ app = typer.Typer(
     add_completion=False,
 )
 console = Console()
+
+
+API_HOST = "127.0.0.1"
 
 
 class Strategy(StrEnum):
@@ -119,6 +125,32 @@ def init(
         console.print("Progress so far is saved; fix the problem and run init again.")
         raise typer.Exit(code=1) from e
 
+    _print_build_report(report)
+    if report.failed:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def sync() -> None:
+    """Apply corpus changes since the last run."""
+    ws = current_workspace()
+    if not ws.is_initialized:
+        console.print("Not initialized. Run init from this folder first.")
+        raise typer.Exit(code=1)
+    config = _load_workspace_config(ws)
+    try:
+        with console.status("Syncing...") as spinner:
+            report = run_sync(ws, config, on_file=lambda key: spinner.update(f"Building {key}"))
+    except BuildError as e:
+        console.print(f"[red]Sync stopped:[/red] {e}")
+        console.print("Progress so far is saved; fix the problem and run sync again.")
+        raise typer.Exit(code=1) from e
+    _print_build_report(report)
+    if report.failed:
+        raise typer.Exit(code=1)
+
+
+def _print_build_report(report) -> None:
     table = Table(show_header=True, header_style="bold")
     table.add_column("Stage")
     table.add_column("Ran", justify="right")
@@ -126,6 +158,8 @@ def init(
     for name in STAGES:
         table.add_row(name, str(report.ran[name]), str(report.skipped[name]))
     console.print(f"{report.files} file(s) in corpus/")
+    if report.removed:
+        console.print(f"Removed {len(report.removed)} deleted file(s): {', '.join(report.removed)}")
     console.print(table)
     if report.failed:
         console.print("[red]Failed:[/red]")
@@ -149,14 +183,6 @@ def init(
             f"{g.get('entities', 0)} extracted entities, "
             f"{g.get('extracted', 0)} extracted relationships"
         )
-    if report.failed:
-        raise typer.Exit(code=1)
-
-
-@app.command()
-def sync() -> None:
-    """Apply corpus changes since the last run."""
-    _not_implemented("M12")
 
 
 @app.command()
@@ -611,16 +637,56 @@ def export(fmt: ExportFormat = typer.Option(ExportFormat.csv, "--format")) -> No
 
 
 @app.command()
-def serve(port: int = typer.Option(8000, "--port")) -> None:
+def serve(port: int = typer.Option(8000, "--port", min=1, max=65535)) -> None:
     """Start the local FastAPI service on 127.0.0.1."""
-    _not_implemented("M12")
+    import uvicorn
+
+    from .api.app import Services, create_app
+
+    ws = current_workspace()
+    if not ws.is_initialized:
+        console.print("Not initialized. Run init from this folder first.")
+        raise typer.Exit(code=1)
+    config = _load_workspace_config(ws)
+    # Loopback only, with no option to widen it: the API has no login (spec 2.4).
+    console.print(f"API docs: http://{API_HOST}:{port}/docs")
+    uvicorn.run(create_app(Services(ws, config)), host=API_HOST, port=port, log_level="info")
 
 
 @app.command()
 def ui(
     ui_app: UiApp = typer.Option(UiApp.streamlit, "--app"),
-    port: int | None = typer.Option(None, "--port"),
+    port: int | None = typer.Option(None, "--port", min=1, max=65535),
     api_url: str = typer.Option("http://127.0.0.1:8000", "--api-url"),
 ) -> None:
     """Start the Streamlit app or the Gradio demo."""
-    _not_implemented("M12")
+    import os
+    import subprocess
+    import sys
+
+    from .ui.client import API_ENV, check_api_url
+
+    try:
+        api_url = check_api_url(api_url)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from e
+    if ui_app == UiApp.gradio:
+        from .ui.gradio_app import main as gradio_main
+
+        port = port or 7860
+        console.print(f"Gradio demo: http://{API_HOST}:{port} (API {api_url})")
+        gradio_main(api_url, port)
+        return
+    port = port or 8501
+    app_file = Path(__file__).parent / "ui" / "streamlit_app.py"
+    console.print(f"Streamlit app: http://{API_HOST}:{port} (API {api_url})")
+    # Streamlit binds every interface unless told otherwise.
+    cmd = [
+        sys.executable, "-m", "streamlit", "run", str(app_file),
+        "--server.address", API_HOST,
+        "--server.port", str(port),
+        "--server.headless", "true",
+        "--browser.gatherUsageStats", "false",
+    ]  # fmt: skip
+    raise typer.Exit(subprocess.call(cmd, env={**os.environ, API_ENV: api_url}))

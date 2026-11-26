@@ -286,6 +286,37 @@ class GraphStore:
         with self._driver.session(database=self._db) as session:
             session.execute_write(work)
 
+    def delete_paper(self, paper_id: str) -> None:
+        """Remove a paper, its chunks, its share of extracted edges, and orphaned nodes."""
+        prefix = f"{paper_id}:"
+
+        def work(tx):
+            for rtype in SIGNATURES:
+                tx.run(
+                    f"MATCH ()-[r:{rtype}]->() "
+                    "WHERE any(c IN r.source_chunk_ids WHERE c STARTS WITH $prefix) "
+                    "SET r.source_chunk_ids = "
+                    "[c IN r.source_chunk_ids WHERE NOT c STARTS WITH $prefix] "
+                    "SET r.support = size(r.source_chunk_ids) "
+                    "WITH r WHERE r.support = 0 DELETE r",
+                    prefix=prefix,
+                )
+            tx.run(
+                "MATCH ()-[aw:AFFILIATED_WITH]->() WHERE $pid IN aw.papers "
+                "SET aw.papers = [x IN aw.papers WHERE x <> $pid] "
+                "WITH aw WHERE size(aw.papers) = 0 DELETE aw",
+                pid=paper_id,
+            )
+            tx.run("MATCH (:Paper {id: $pid})<-[:PART_OF]-(c:Chunk) DETACH DELETE c", pid=paper_id)
+            tx.run("MATCH (p:Paper {id: $pid}) DETACH DELETE p", pid=paper_id)
+            for label in ENTITY_TYPES:
+                tx.run(f"MATCH (e:{label}) WHERE NOT (e)-[:MENTIONED_IN]->() DETACH DELETE e")
+            tx.run("MATCH (r:Researcher) WHERE NOT (r)-[:AUTHORED]->() DETACH DELETE r")
+            tx.run("MATCH (i:Institution) WHERE NOT ()-[:AFFILIATED_WITH]->(i) DELETE i")
+
+        with self._driver.session(database=self._db) as session:
+            session.execute_write(work)
+
     def set_citations(self, edges: list[tuple[str, str, str]]) -> None:
         """Replace all CITES edges. Each edge is (citing paper, cited paper, how found)."""
         rows = {}
