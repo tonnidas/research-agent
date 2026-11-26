@@ -648,6 +648,28 @@ def serve(port: int = typer.Option(8000, "--port", min=1, max=65535)) -> None:
 
 
 @app.command()
+def mcp() -> None:
+    """Run the MCP server over stdio, for MCP clients such as Kiro or Claude Desktop."""
+    import sys
+
+    from rich.console import Console as RichConsole
+
+    from .api.app import Services
+    from .mcp_server import build_server
+
+    # stdout carries the MCP protocol; anything else printed there breaks the client.
+    err = RichConsole(stderr=True)
+    ws = current_workspace()
+    if not ws.is_initialized:
+        err.print("Not initialized. Run init first.")
+        raise typer.Exit(code=1)
+    config = _load_workspace_config(ws)
+    err.print(f"research_agent MCP server on stdio ({len(ws.corpus_files())} papers)")
+    sys.stdout.flush()
+    build_server(Services(ws, config)).run(transport="stdio", show_banner=False)
+
+
+@app.command()
 def ui(
     ui_app: UiApp = typer.Option(UiApp.streamlit, "--app"),
     port: int | None = typer.Option(None, "--port", min=1, max=65535),

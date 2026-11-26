@@ -213,6 +213,25 @@ Network exposure:
 - Neo4j Community has one database per server. The project uses one
   corpus, one container (`research-agent-neo4j`), and data in `data/neo4j/`.
 
+### MCP server
+
+`python research_agent.py mcp` runs an MCP server (FastMCP) over stdio. The MCP
+client starts it as a subprocess, so it opens no network port and needs no
+login; it writes only to stderr, since stdout carries the protocol. It reuses
+the API's services, so it reads the same `config.yaml`, `.env`, and `data/`.
+
+Tools, all read-only apart from the model calls `ask` makes:
+
+- `ask(question, strategy, history, include_trace)`: cited answer; `history`
+  holds earlier `{question, answer}` turns for follow-up rewriting.
+- `search_entities(name)`: exact match and close matches by name or alias.
+- `get_neighborhood(entity_id, label, hops)`: nodes and edges with evidence
+  chunk IDs.
+- `get_chunk(chunk_id)`: passage text, paper, and pages.
+- `corpus_status()`: papers with build state, and graph counts.
+
+Upload and sync are not exposed: they change data and can run for minutes.
+
 ### Example
 
 ```text
@@ -295,6 +314,7 @@ research_agent/
 │   ├── answer.py            # answer generation, citation check, refusal
 │   ├── chat.py              # REPL, history rewriting, slash commands
 │   ├── explore.py           # terminal and HTML graph views
+│   ├── mcp_server.py        # MCP server over stdio
 │   ├── api/
 │   │   ├── app.py           # FastAPI routes
 │   │   ├── schemas.py       # Pydantic request/response models

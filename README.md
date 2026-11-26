@@ -31,6 +31,7 @@ research_agent/
 │   ├── chat.py            # chat session
 │   ├── eval/              # benchmark and report
 │   ├── api/               # FastAPI service
+│   ├── mcp_server.py      # MCP server (stdio)
 │   └── ui/                # Streamlit and Gradio apps
 ├── tests/
 └── data/                  # everything local (not in git)
@@ -110,6 +111,7 @@ python research_agent.py chat                  # multi-turn, /help for commands
 | `eval` | Run the benchmark in `data/eval/` and write a report. |
 | `serve` | Local API on `127.0.0.1:8000`. |
 | `ui` | Streamlit app, or `--app gradio` for the chat demo. |
+| `mcp` | MCP server over stdio, for MCP clients. |
 
 ### Web UI
 
@@ -118,6 +120,24 @@ In two terminals:
 ```bash
 python research_agent.py serve             # API, docs at http://127.0.0.1:8000/docs
 python research_agent.py ui                # http://127.0.0.1:8501
+```
+
+### MCP Server
+
+`python research_agent.py mcp` serves the tools `ask`, `search_entities`,
+`get_neighborhood`, `get_chunk`, and `corpus_status` over stdio. The MCP client
+starts it; it opens no network port. For example, in `~/.kiro/settings/mcp.json`
+(or Claude Desktop's config):
+
+```json
+{
+  "mcpServers": {
+    "research_agent": {
+      "command": "/path/to/miniconda3/envs/research_agent/bin/python",
+      "args": ["/path/to/research_agent/research_agent.py", "mcp"]
+    }
+  }
+}
 ```
 
 ### Browsing the Graph
