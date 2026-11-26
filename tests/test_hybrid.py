@@ -47,12 +47,12 @@ def test_hybrid_ask_fuses_graph_and_vector(monkeypatch):
             paths=["Paper:P -EVALUATED_ON-> Dataset:Cora"],
         )
 
-    def fake_vector(store, emb, question, k):
+    def fake_vector(self, store, emb, question, k):
         pools["vector"] = k
         return [hit("s:1:0"), hit("v:1:0")]
 
     monkeypatch.setattr(answer, "graph_retrieve", fake_graph)
-    monkeypatch.setattr(answer, "vector_search", fake_vector)
+    monkeypatch.setattr(answer.Search, "passages", fake_vector)
 
     class Emb:
         id = "fake/embedder"

@@ -12,7 +12,7 @@ from .models import Embedder
 from .retrieval.evidence import check_citations, format_evidence, pages
 from .retrieval.graph import graph_retrieve, render_facts
 from .retrieval.hybrid import rrf
-from .retrieval.vector import vector_search
+from .retrieval.search import Search
 
 NOT_SUPPORTED = "NOT_SUPPORTED"
 
@@ -92,13 +92,16 @@ def ask(
     top_k: int,
     strategy: str = "vector",
     agent_llm: BaseChatModel | None = None,
+    search: Search | None = None,
 ) -> AnswerResult:
     """Retrieve with the given strategy and answer with citations.
 
     agent_llm is the agent role's model: it writes Text2Cypher queries for the graph
     strategies and runs the auto strategy's agent. Without it, graph retrieval uses
-    templates only.
+    templates only. search sets keyword search and reranking (default: keyword on,
+    no reranker).
     """
+    search = search or Search()
     if strategy == "auto":
         from .agent import run_agent  # the agent imports this module
 
@@ -112,20 +115,25 @@ def ask(
             llm_id=llm_id,
             agent_llm=agent_llm,
             top_k=top_k,
+            search=search,
         )
     t0 = time.perf_counter()
     facts: list[str] = []
     paths: list[str] = []
+    pool = search.pool(top_k)
     if strategy in ("graph", "hybrid"):
-        # Hybrid draws twice as many candidates from each side before fusing.
-        pool = top_k * 2 if strategy == "hybrid" else top_k
+        # Without a reranker, hybrid draws twice as many candidates per side before fusing.
+        if strategy == "hybrid" and search.reranker is None:
+            pool = top_k * 2
         g = graph_retrieve(store, question, pool, agent_llm)
         paths = g.paths
         if strategy == "hybrid":
-            vector_hits = vector_search(store, emb, question, pool)
-            hits, ranks = rrf({"vector": vector_hits, "graph": g.hits}, top_k)
+            text_hits = search.passages(store, emb, question, pool)
+            fused, ranks = rrf({"vector": text_hits, "graph": g.hits}, pool)
+            hits = search.rank(question, fused, top_k)
+            ranks = {h.id: ranks[h.id] for h in hits}
         else:
-            hits, ranks = g.hits, None
+            hits, ranks = search.rank(question, g.hits, top_k), None
         facts = render_facts(g.facts, hits)
         retrieval = {
             "strategy": strategy,
@@ -136,16 +144,18 @@ def ask(
             "cypher": g.cypher,
             "note": g.note,
             "hits": [h.id for h in hits],
+            "search": search.describe(),
         }
         if ranks is not None:
             retrieval["fusion"] = ranks
             retrieval["embedding_model"] = emb.id
     else:
-        hits = vector_search(store, emb, question, top_k)
+        hits = search.rank(question, search.passages(store, emb, question, pool), top_k)
         retrieval = {
             "strategy": "vector",
             "top_k": top_k,
             "embedding_model": emb.id,
+            "search": search.describe(),
             "hits": [{"chunk_id": h.id, "score": round(h.score, 4)} for h in hits],
         }
     t1 = time.perf_counter()

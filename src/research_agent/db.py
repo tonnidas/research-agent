@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 from neo4j import READ_ACCESS, Driver, GraphDatabase, unit_of_work
@@ -13,6 +14,9 @@ from .config import Config
 from .pipeline.extract import ENTITY_TYPES, PAPER, SIGNATURES
 
 VECTOR_INDEX = "chunk_embedding"
+# Lucene full-text index on chunk text, for keyword (BM25) search.
+TEXT_INDEX = "chunk_text"
+_QUERY_WORD = re.compile(r"[A-Za-z0-9]+")
 # Relationships graph retrieval may traverse. Chunk structure (PART_OF, NEXT,
 # MENTIONED_IN) is reached only through provenance, never traversed.
 TRAVERSABLE = (
@@ -111,6 +115,11 @@ class GraphStore:
             f"OPTIONS {{indexConfig: {{`vector.dimensions`: {dim}, "
             "`vector.similarity_function`: 'cosine'}}"
         )
+        # The english analyzer stems words and drops stop words.
+        self._run(
+            f"CREATE FULLTEXT INDEX {TEXT_INDEX} IF NOT EXISTS FOR (c:Chunk) ON EACH [c.text] "
+            "OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}"
+        )
         self._run(
             "MERGE (m:EmbeddingConfig {index: $index}) SET m.model = $model, m.dimension = $dim",
             index=VECTOR_INDEX,
@@ -199,6 +208,24 @@ class GraphStore:
             "ORDER BY score DESC",
             k=k,
             vec=vector,
+        )
+        return [ChunkHit(**dict(r)) for r in records]
+
+    def text_search(self, query: str, k: int) -> list[ChunkHit]:
+        """Keyword (BM25) search over chunk text. Words only, so no Lucene syntax errors."""
+        words = _QUERY_WORD.findall(query)
+        if not words:
+            return []
+        records = self._run(
+            f"CALL db.index.fulltext.queryNodes('{TEXT_INDEX}', $q, {{limit: $k}}) "
+            "YIELD node, score "
+            "MATCH (node)-[:PART_OF]->(p:Paper) "
+            "RETURN node.id AS id, node.text AS text, p.id AS paper_id, p.title AS paper_title, "
+            "node.section_title AS section_title, node.section_kind AS section_kind, "
+            "node.page_start AS page_start, node.page_end AS page_end, score "
+            "ORDER BY score DESC",
+            q=" ".join(words),
+            k=k,
         )
         return [ChunkHit(**dict(r)) for r in records]
 

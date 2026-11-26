@@ -20,7 +20,7 @@ from .models import Embedder
 from .retrieval.evidence import format_evidence
 from .retrieval.graph import Fact, graph_retrieve, render_facts
 from .retrieval.hybrid import rrf
-from .retrieval.vector import vector_search
+from .retrieval.search import Search
 
 MAX_REPLANS = 2
 # Extra vector queries the evidence check may ask for in one replan.
@@ -101,8 +101,19 @@ def _structured(llm: BaseChatModel, schema, messages) -> tuple[BaseModel, int]:
     return out["parsed"], usage.get("total_tokens", 0)
 
 
-def build_agent(*, store: GraphStore, emb: Embedder, agent_llm: BaseChatModel, top_k: int):
+def build_agent(
+    *,
+    store: GraphStore,
+    emb: Embedder,
+    agent_llm: BaseChatModel,
+    top_k: int,
+    search: Search | None = None,
+):
     """Compile the agent graph. The answer step runs after the graph, in run_agent."""
+    search = search or Search()
+
+    def passages(query: str, k: int) -> list[ChunkHit]:
+        return search.passages(store, emb, query, k)
 
     def step(state: AgentState, name: str, t0: float, tokens: int = 0, **detail) -> dict:
         steps = state.get("steps", []) + [
@@ -130,8 +141,10 @@ def build_agent(*, store: GraphStore, emb: Embedder, agent_llm: BaseChatModel, t
         q, plan = state["question"], state["plan"]
         pools: dict[str, list[ChunkHit]] = {}
         facts, paths, linked, cypher = [], [], [], []
-        # Hybrid-style plans draw twice as many candidates per list before fusing.
-        pool_k = top_k if plan == "vector" else top_k * 2
+        # Without a reranker, hybrid-style plans draw twice as many candidates per list.
+        pool_k = search.pool(top_k)
+        if search.reranker is None and plan != "vector":
+            pool_k = top_k * 2
         if plan in ("graph", "hybrid", "comparison"):
             g = graph_retrieve(store, q, pool_k, agent_llm)
             pools["graph"] = g.hits
@@ -141,9 +154,9 @@ def build_agent(*, store: GraphStore, emb: Embedder, agent_llm: BaseChatModel, t
                 cypher.append(g.cypher)
             if plan == "comparison":
                 for x in g.linked:
-                    pools[f"vector:{x.name}"] = vector_search(store, emb, f"{x.name}: {q}", pool_k)
+                    pools[f"vector:{x.name}"] = passages(f"{x.name}: {q}", pool_k)
         if plan in ("vector", "hybrid", "comparison"):
-            pools["vector"] = vector_search(store, emb, q, pool_k)
+            pools["vector"] = passages(q, pool_k)
         return {
             "pools": pools,
             "facts": facts,
@@ -163,7 +176,8 @@ def build_agent(*, store: GraphStore, emb: Embedder, agent_llm: BaseChatModel, t
 
     def check_evidence(state: AgentState) -> dict:
         t0 = time.perf_counter()
-        hits, _ = rrf(state["pools"], top_k)
+        fused, _ = rrf(state["pools"], search.pool(top_k))
+        hits = search.rank(state["question"], fused, top_k)
         if not hits:
             return {
                 "hits": [],
@@ -207,7 +221,7 @@ def build_agent(*, store: GraphStore, emb: Embedder, agent_llm: BaseChatModel, t
         pools = dict(state["pools"])
         queries = state.get("followups") or ([state["missing"]] if state.get("missing") else [])
         for i, query in enumerate(queries):
-            pools[f"replan{n}:{i}"] = vector_search(store, emb, query, top_k)
+            pools[f"replan{n}:{i}"] = passages(query, search.pool(top_k))
         return {
             "pools": pools,
             "replans": n,
@@ -243,10 +257,12 @@ def run_agent(
     llm_id: str,
     agent_llm: BaseChatModel,
     top_k: int,
+    search: Search | None = None,
 ) -> AnswerResult:
     """Plan and check retrieval with the agent, then answer or refuse."""
     t0 = time.perf_counter()
-    agent = build_agent(store=store, emb=emb, agent_llm=agent_llm, top_k=top_k)
+    search = search or Search()
+    agent = build_agent(store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search)
     state: AgentState = agent.invoke({"question": question})
     hits = state.get("hits", [])
     facts = render_facts(state.get("facts", []), hits)
@@ -263,6 +279,7 @@ def run_agent(
         "facts": facts,
         "cypher": state.get("cypher", []),
         "steps": state.get("steps", []),
+        "search": search.describe(),
         "hits": [h.id for h in hits],
     }
     agent_tokens = state.get("tokens", 0)

@@ -236,6 +236,29 @@ class FakeStore:
                 )
         return sorted(scored, key=lambda h: h.score, reverse=True)[:k]
 
+    def text_search(self, query, k):
+        """Keyword stand-in: count of query words in the chunk; chunks with none are left out."""
+        words = set(query.lower().split())
+        scored = []
+        for pid, rows in self.chunks.items():
+            for chunk, _ in rows:
+                score = len(words & set(chunk["text"].lower().split()))
+                if score:
+                    scored.append(
+                        ChunkHit(
+                            id=chunk["id"],
+                            text=chunk["text"],
+                            paper_id=pid,
+                            paper_title=self.papers[pid]["title"],
+                            section_title=chunk["section_title"],
+                            section_kind=chunk["section_kind"],
+                            page_start=chunk["page_start"],
+                            page_end=chunk["page_end"],
+                            score=float(score),
+                        )
+                    )
+        return sorted(scored, key=lambda h: (-h.score, h.id))[:k]
+
 
 class FakeMessage:
     def __init__(self, content):

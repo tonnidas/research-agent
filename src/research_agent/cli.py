@@ -28,6 +28,7 @@ from .pipeline.run import (
     section_kind_counts,
 )
 from .retrieval.evidence import pages
+from .retrieval.search import Search
 from .workspace import Workspace, current_workspace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -258,6 +259,7 @@ def chat(
         emb = embedder(config)
         answer_llm = chat_model(config, "answer")
         agent_llm = chat_model(config, "agent")
+        search = Search.from_config(config)
     except (StoreError, ModelError) as e:
         store.close()
         console.print(f"[red]{e}[/red]")
@@ -276,6 +278,7 @@ def chat(
             top_k=config.retrieval.top_k,
             strategy=strat,
             agent_llm=agent_llm,
+            search=search,
         )
 
     session = ChatSession(ask_fn, agent_llm, ws.sessions_dir, strategy.value)
@@ -384,6 +387,7 @@ def ask(
                 agent_llm=chat_model(config, "agent")
                 if strategy in (Strategy.graph, Strategy.hybrid, Strategy.auto)
                 else None,
+                search=Search.from_config(config),
             )
     except (StoreError, ModelError) as e:
         console.print(f"[red]{e}[/red]")
@@ -537,6 +541,7 @@ def eval_cmd(
                     agent_llm=chat_model(config, "agent")
                     if {"graph", "hybrid", "auto"} & set(chosen)
                     else None,
+                    search=None if extraction_only else Search.from_config(config),
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),
                     extraction_only=extraction_only,
                     resume=ws.state_dir / "eval" / "runs" / resume if resume else None,

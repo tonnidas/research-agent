@@ -25,6 +25,8 @@ question --> LangGraph agent --> vector + graph retrieval <-----------+
 
 - **Graph and vectors:** Neo4j stores entities, relationships, provenance,
   and chunk embeddings.
+- **Retrieval:** vector plus keyword (BM25) search, with an optional reranker
+  (Bedrock Cohere Rerank).
 - **Models:** local models through Ollama by default; Anthropic, OpenAI,
   Groq, and Amazon Bedrock can be configured per role.
 - **Interfaces:** a CLI, a local FastAPI service, and Streamlit and Gradio

@@ -287,7 +287,7 @@ research_agent/
 │   │   ├── resolve.py       # entity resolution: rules, blocking, LLM decisions
 │   │   └── run.py           # stage runner: fingerprints, skip, resume, errors
 │   ├── retrieval/
-│   │   ├── vector.py
+│   │   ├── search.py        # vector + keyword passage search, reranking
 │   │   ├── graph.py         # Cypher templates and Text2Cypher
 │   │   ├── hybrid.py        # RRF fusion
 │   │   └── evidence.py      # chunk lookup, citation formatting
@@ -503,8 +503,15 @@ All strategies return the same structure: a ranked list of chunks with scores,
 plus the entities and graph paths that led to them. The answer step only ever
 sees chunks, so citations always point to real text.
 
-- **vector**: embed the question, top-k chunks from the vector index
-  (default k = 8).
+- **Passage search** (used by vector, hybrid, and auto): vector search over
+  chunk embeddings merged by reciprocal rank fusion with Lucene keyword
+  search (full-text index `chunk_text`, `english` analyzer). Set
+  `retrieval.keyword: false` for vector only.
+- **Reranking** (optional, `retrieval.reranker`): each strategy gathers
+  `retrieval.candidates` passages (default 50), a cross-encoder reorders
+  them against the question, and the top k go to the answer step. Supported:
+  Bedrock rerank models, for example `cohere.rerank-v3-5:0`.
+- **vector**: passage search for the question, top-k chunks (default k = 8).
 - **graph**:
   1. **Link entities:** find catalog names and aliases (extracted entities,
      paper titles, researcher names) that appear in the question as whole
@@ -616,7 +623,8 @@ models:
   embeddings: { provider: ollama,    model: nomic-embed-text }
 
 ollama:    { base_url: http://127.0.0.1:11434 }
-retrieval: { top_k: 8 }
+retrieval: { top_k: 8, keyword: true, reranker: null, candidates: 50 }
+# reranker: { provider: bedrock, model: cohere.rerank-v3-5:0 }
 metadata:  { enabled: true, mailto: null }   # mailto: optional contact email for OpenAlex
 extraction: { enabled: true, section_kinds: [abstract, introduction, method, body, experiments, conclusion, page] }
 resolution: { enabled: true, similarity_threshold: 0.88, llm_confirm: true }

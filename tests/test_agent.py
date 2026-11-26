@@ -35,7 +35,7 @@ class ScriptedAgent:
 def retrieval(monkeypatch):
     calls = {"vector": [], "graph": []}
 
-    def fake_vector(store, emb, query, k):
+    def fake_vector(self, store, emb, query, k):
         calls["vector"].append(query)
         return [hit(f"v{len(calls['vector'])}:1:0")]
 
@@ -51,7 +51,7 @@ def retrieval(monkeypatch):
             ],
         )
 
-    monkeypatch.setattr(agent, "vector_search", fake_vector)
+    monkeypatch.setattr(agent.Search, "passages", fake_vector)
     monkeypatch.setattr(agent, "graph_retrieve", fake_graph)
     return calls
 

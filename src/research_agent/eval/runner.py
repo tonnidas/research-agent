@@ -16,6 +16,7 @@ from ..answer import ask
 from ..config import Config
 from ..db import GraphStore
 from ..models import Embedder, model_id
+from ..retrieval.search import Search
 from ..workspace import Workspace
 from .dataset import Question, load_questions, resolve_gold
 from .extraction import duplicate_rate, load_gold_edges, score_extraction
@@ -57,6 +58,7 @@ def _evaluate_one(q: Question, strategy: str, chunks_by_paper, deps) -> dict:
         top_k=deps["top_k"],
         strategy=strategy,
         agent_llm=deps.get("agent_llm"),
+        search=deps.get("search"),
     )
     answer_seconds = time.perf_counter() - t0
     retrieved = [h.id for h in result.retrieved]
@@ -174,6 +176,7 @@ def run_eval(
     answer_llm: BaseChatModel,
     judge_llm: BaseChatModel | None,
     agent_llm: BaseChatModel | None = None,
+    search: Search | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
     gold_edges_path: Path | None = None,
     extraction_only: bool = False,
@@ -207,6 +210,7 @@ def run_eval(
         "answer_id": model_id(config.models.answer),
         "judge_llm": judge_llm,
         "agent_llm": agent_llm,
+        "search": search,
         "top_k": config.retrieval.top_k,
     }
     started = datetime.now(UTC)
@@ -281,6 +285,7 @@ def run_eval(
         "papers": len(chunks_by_paper),
         "models": {role: model_id(ref) for role, ref in config.models.roles().items()},
         "top_k": config.retrieval.top_k,
+        "retrieval": config.retrieval.model_dump(),
         "chunking": config.chunking.model_dump(),
         "gold_edges_file": str(gold_edges_path) if extraction else None,
     }
