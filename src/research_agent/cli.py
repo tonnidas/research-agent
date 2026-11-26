@@ -234,9 +234,125 @@ def doctor() -> None:
 
 
 @app.command()
-def chat() -> None:
+def chat(
+    strategy: Strategy = typer.Option(Strategy.auto, "--strategy"),
+) -> None:
     """Start an interactive session."""
-    _not_implemented("M10")
+    from .chat import COMMANDS, ChatSession, answer_graph, parse_command
+    from .explore import write_html
+
+    ws = current_workspace()
+    if not ws.is_initialized:
+        console.print("Not initialized. Run init from this folder first.")
+        raise typer.Exit(code=1)
+    config = _load_workspace_config(ws)
+    try:
+        store = GraphStore.connect(config)
+    except StoreError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from e
+    try:
+        if store.embedding_meta() is None:
+            console.print("No embeddings yet. Run init first.")
+            raise typer.Exit(code=1)
+        emb = embedder(config)
+        answer_llm = chat_model(config, "answer")
+        agent_llm = chat_model(config, "agent")
+    except (StoreError, ModelError) as e:
+        store.close()
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from e
+    except typer.Exit:
+        store.close()
+        raise
+
+    def ask_fn(question: str, strat: str):
+        return answer_question(
+            question,
+            store=store,
+            emb=emb,
+            llm=answer_llm,
+            llm_id=model_id(config.models.answer),
+            top_k=config.retrieval.top_k,
+            strategy=strat,
+            agent_llm=agent_llm,
+        )
+
+    session = ChatSession(ask_fn, agent_llm, ws.sessions_dir, strategy.value)
+    console.print(f"Chat ({session.strategy}). Type a question, /help for commands.")
+
+    def saved(path) -> None:
+        if path:
+            console.print(f"Saved {path}")
+
+    with store:
+        while True:
+            try:
+                line = console.input("[bold]> [/bold]")
+            except (EOFError, KeyboardInterrupt):
+                console.print()
+                saved(session.save())
+                return
+            if not line.strip():
+                continue
+            cmd = parse_command(line)
+            if cmd is None:
+                try:
+                    with console.status("Thinking..."):
+                        turn = session.ask_question(line.strip())
+                except (StoreError, ModelError, ValueError) as e:
+                    console.print(f"[red]{e}[/red]")
+                    continue
+                if turn.standalone != turn.question:
+                    console.print(f"[dim]Searching for: {turn.standalone}[/dim]", markup=True)
+                _print_answer(turn.result)
+                continue
+            name, arg = cmd
+            last = session.last
+            if name == "/exit":
+                saved(session.save())
+                return
+            if name == "/help":
+                for text in COMMANDS.values():
+                    console.print(text, markup=False)
+            elif name == "/strategy":
+                if arg not in {s.value for s in Strategy}:
+                    console.print(f"Strategies: {', '.join(s.value for s in Strategy)}")
+                else:
+                    session.strategy = arg
+                    console.print(f"Strategy: {arg}")
+            elif name == "/new":
+                saved(session.new())
+                console.print("New session.")
+            elif name == "/save":
+                if session.turns:
+                    saved(session.save())
+                else:
+                    console.print("Nothing to save.")
+            elif last is None:
+                console.print("Ask a question first.")
+            elif name == "/why":
+                console.print_json(json.dumps(last.result.trace))
+            elif name == "/sources":
+                if not last.result.citations:
+                    console.print("The last answer cites no passages.")
+                for c in last.result.citations:
+                    console.print(
+                        f"[bold]{escape(f'[{c.number}]')}[/bold] {escape(c.paper_title)} | "
+                        f"{escape(c.section_title)} | {c.pages} [dim]({c.chunk_id})[/dim]"
+                    )
+                    console.print(c.text, markup=False, highlight=False)
+                    console.print()
+            elif name == "/graph":
+                nb = answer_graph(store, last)
+                if nb is None:
+                    console.print("The last answer used no graph edges.")
+                else:
+                    path = Path(arg) if arg else ws.state_dir / "last_answer_graph.html"
+                    write_html(nb, path)
+                    console.print(f"Wrote {path} ({len(nb.edges)} edges)")
+            else:
+                console.print(f"Unknown command {name}. /help lists commands.")
 
 
 @app.command()

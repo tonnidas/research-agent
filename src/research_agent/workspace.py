@@ -62,6 +62,10 @@ class Workspace:
         return self.state_dir / "cache" / "extraction"
 
     @property
+    def sessions_dir(self) -> Path:
+        return self.state_dir / "sessions"
+
+    @property
     def is_initialized(self) -> bool:
         return self.config_path.exists()
 

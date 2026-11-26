@@ -143,6 +143,16 @@ All commands are `python research_agent.py <command>`.
   - `/new`: start a fresh session.
   - `/save`: save the transcript to `sessions/`.
   - `/exit`: quit (the session is saved automatically).
+- Rewriting runs in the chat layer for every strategy, before retrieval. It
+  uses the agent model and the last three turns (each answer cut to 600
+  characters); the first question is not rewritten. The trace records the
+  original and standalone question, and the chat prints the standalone one
+  when it differs.
+- `/graph` draws the edges around the last answer's linked entities whose
+  supporting passages were among its retrieved passages. With no file it
+  writes `.research_agent/last_answer_graph.html`.
+- Sessions are saved to `.research_agent/sessions/<start time>.json` on
+  `/save`, `/new`, `/exit`, and end of input.
 
 ### Web API and UI
 
@@ -582,7 +592,8 @@ Implemented in M9 (`agent.py`):
   queries; replan adds a vector search for each and checks again.
 - When the evidence check still fails after two replans, the agent refuses
   without calling the answer model.
-- rewrite needs chat history, so it arrives with chat in M10.
+- rewrite runs in the chat layer (section 2), not in the agent graph, so it
+  applies to every strategy.
 - The trace lists each step with its timing, and the agent's token count is
   added to the answer's in eval.
 

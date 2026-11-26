@@ -6,11 +6,12 @@ questions that span many papers. Every answer cites the passages it used and
 shows the graph path behind it, or says the corpus does not support an
 answer.
 
-**Status:** in development. Working so far (M0 to M9 in [spec.md](spec.md)):
+**Status:** in development. Working so far (M0 to M10 in [spec.md](spec.md)):
 `doctor`; `init` and `status` for every build stage (parse, chunk, embed,
 metadata, extract, resolve); `ask` with vector, graph, hybrid, or agent
-(`auto`) retrieval and cited answers; `explore` with an HTML graph view; and
-`eval` for the four strategies and for extraction quality. Other commands and strategies print
+(`auto`) retrieval and cited answers; `chat` with follow-up rewriting and
+slash commands; `explore` with an HTML graph view; and `eval` for the four
+strategies and for extraction quality. Other commands and strategies print
 which milestone adds them.
 
 ## How It Works
