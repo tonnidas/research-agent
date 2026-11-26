@@ -1,15 +1,18 @@
+# Run from the work directory, so each corpus gets its own container and data:
+#   docker compose -f /path/to/research_agent/docker-compose.yml --project-directory . up -d
+# NEO4J_PASSWORD comes from the work directory's .env.
 services:
   neo4j:
     image: neo4j:5.26-community
-    container_name: research-agent-neo4j
     restart: unless-stopped
     ports:
-      # Published on localhost only.
-      - "127.0.0.1:7474:7474" # browser console
-      - "127.0.0.1:7687:7687" # Bolt
+      # Published on localhost only. Override the ports to run two corpora at once.
+      - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474" # browser console
+      - "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687" # Bolt
     environment:
       NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env}"
       NEO4J_server_memory_heap_initial__size: "512m"
       NEO4J_server_memory_heap_max__size: "2g"
     volumes:
-      - "${NEO4J_DATA:?set NEO4J_DATA in .env}:/data"
+      # Relative to --project-directory: the work directory.
+      - "./.research_agent/neo4j:/data"

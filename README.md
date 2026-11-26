@@ -64,18 +64,25 @@ question --> LangGraph agent --> vector + graph retrieval <-----------+
        └── paper2.pdf
    ```
 
-4. Create `.env` in the repo from the template, then set the Neo4j password
-   (at least 8 characters) and the data folder inside your work directory:
+4. Create `.env` in the work directory with a Neo4j password of at least 8
+   characters. Neo4j stores it on first start, so set it before step 5:
 
    ```bash
-   cp .env.example .env
+   cd my_research
+   echo "NEO4J_PASSWORD=$(openssl rand -base64 24)" > .env && chmod 600 .env
    ```
 
-5. Start Neo4j (published on `127.0.0.1` only):
+5. Start Neo4j from the work directory. Each work directory gets its own
+   container, with data in `.research_agent/neo4j/`, published on `127.0.0.1`
+   only:
 
    ```bash
-   docker compose up -d
+   docker compose -f /path/to/research_agent/docker-compose.yml --project-directory . up -d
    ```
+
+   To run two corpora at once, start the second with other ports, for example
+   `NEO4J_BOLT_PORT=7688 NEO4J_HTTP_PORT=7475`, and set `neo4j.uri` in its
+   `config.yaml` to `bolt://127.0.0.1:7688`.
 
 6. Start Ollama (`ollama serve`, or open the desktop app).
 
@@ -119,7 +126,7 @@ python /path/to/research_agent/research_agent.py chat     # interactive session
 ### Browsing the Graph
 
 Open the Neo4j console at <http://127.0.0.1:7474> (user `neo4j`, password from
-`.env`). For example, who authored which papers:
+the work directory's `.env`). For example, who authored which papers:
 
 ```cypher
 MATCH (r:Researcher)-[a:AUTHORED]->(p:Paper)

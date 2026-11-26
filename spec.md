@@ -198,8 +198,12 @@ Network exposure:
   To reach it from another machine, use an SSH local port forward rather
   than a wider bind.
 - Neo4j's ports in `docker-compose.yml` are published to `127.0.0.1` only,
-  and its password comes from a `.env` file through
+  and its password comes from the work directory's `.env` through
   `${NEO4J_PASSWORD:?set in .env}`. Authentication is never disabled.
+- Neo4j Community has one database per server, so each work directory runs
+  its own container: compose is started from the work directory with
+  `--project-directory .`, the project name comes from the directory name,
+  and data goes to `.research_agent/neo4j/`.
 
 ### Example
 
@@ -252,7 +256,7 @@ question
 research_agent/
 ├── research_agent.py        # entry point, calls research_agent.cli:app
 ├── docker-compose.yml       # Neo4j
-├── .env.example             # template for .env (NEO4J_PASSWORD, NEO4J_DATA)
+├── .env.example             # template for the repo .env (API keys)
 ├── environment.yml          # conda env research_agent (Python 3.11)
 ├── pyproject.toml           # package metadata and dependencies
 ├── README.md
@@ -752,8 +756,8 @@ with the same config, corpus, and question file regenerates the same tables
 3. `conda env create -f environment.yml` (first time) or
    `conda activate research_agent && pip install -e ".[dev]"`.
 4. Create a work directory with `corpus/` and add PDFs.
-5. Start Neo4j: `docker compose up -d` with `NEO4J_DATA` pointing at the work
-   directory's `.research_agent/neo4j/`.
+5. In the work directory, put `NEO4J_PASSWORD` in `.env`, then start Neo4j:
+   `docker compose -f <repo>/docker-compose.yml --project-directory . up -d`.
 6. Start Ollama (`ollama serve`, or the desktop app).
 7. Export API keys for any hosted provider in `config.yaml`.
 8. `python research_agent.py doctor`, then `python research_agent.py init`.
