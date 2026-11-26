@@ -15,7 +15,7 @@ NONE = {"parse": 0, "chunk": 0, "embed": 0, "metadata": 0, "extract": 0}
 @pytest.fixture
 def ws(tmp_path):
     ws = Workspace(tmp_path)
-    ws.corpus_dir.mkdir()
+    ws.corpus_dir.mkdir(parents=True)
     make_pdf(ws.corpus_dir / "2010.13902.pdf", paper_pages())
     make_pdf(ws.corpus_dir / "2006.04131.pdf", paper_pages())
     ws.create()
@@ -237,7 +237,7 @@ def test_metadata_disabled(ws, run, fake_openalex):
 
 def test_citations_found_from_reference_titles(tmp_path, fake_store, fake_embedder, fake_openalex):
     ws = Workspace(tmp_path)
-    ws.corpus_dir.mkdir()
+    ws.corpus_dir.mkdir(parents=True)
     cited = paper_pages()
     cited[0][0] = ("Adaptive Views for Graph Contrastive Learning", 17)
     citing = paper_pages()

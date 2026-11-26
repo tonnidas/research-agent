@@ -1,4 +1,4 @@
-"""Command-line interface. Every command runs from inside a work directory."""
+"""Command-line interface. Commands use config.yaml, .env, and data/ in the repo root."""
 
 from __future__ import annotations
 
@@ -32,12 +32,10 @@ from .pipeline.run import (
 )
 from .retrieval.evidence import pages
 from .retrieval.search import Search
-from .workspace import Workspace, current_workspace
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from .workspace import REPO_ROOT, Workspace, current_workspace
 
 app = typer.Typer(
-    help="Agentic GraphRAG research assistant. Run commands from inside a work directory.",
+    help="Agentic GraphRAG research assistant over the PDFs in data/corpus/.",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -67,7 +65,6 @@ class UiApp(StrEnum):
 @app.callback()
 def _load_env() -> None:
     # Existing environment variables win over both files.
-    load_dotenv(Path.cwd() / ".env", override=False)
     load_dotenv(REPO_ROOT / ".env", override=False)
 
 
@@ -94,11 +91,8 @@ def init(
     ),
     limit: int | None = typer.Option(None, "--limit", min=1, help="Process only the first N."),
 ) -> None:
-    """Create .research_agent/ and build the graph and index for corpus/."""
+    """Create data/ and build the graph and index for data/corpus/."""
     ws = current_workspace()
-    if not ws.corpus_dir.is_dir():
-        console.print(f"[red]No corpus/ folder in {ws.root}.[/red] Create it and add PDFs.")
-        raise typer.Exit(code=1)
     if stage is not None and stage not in STAGES + CORPUS_STAGES:
         choices = ", ".join(STAGES + CORPUS_STAGES)
         console.print(f"[red]Unknown stage '{stage}'.[/red] Choose from: {choices}.")
@@ -107,7 +101,7 @@ def init(
         console.print(f"Created {ws.config_path}")
     config = _load_workspace_config(ws)
     if not ws.corpus_files():
-        console.print("No PDFs in corpus/. Add some and run init again.")
+        console.print(f"No PDFs in {ws.corpus_dir}. Add some and run init again.")
         return
 
     try:
@@ -135,7 +129,7 @@ def sync() -> None:
     """Apply corpus changes since the last run."""
     ws = current_workspace()
     if not ws.is_initialized:
-        console.print("Not initialized. Run init from this folder first.")
+        console.print("Not initialized. Run init first.")
         raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
     try:
@@ -157,7 +151,7 @@ def _print_build_report(report) -> None:
     table.add_column("Skipped (unchanged)", justify="right")
     for name in STAGES:
         table.add_row(name, str(report.ran[name]), str(report.skipped[name]))
-    console.print(f"{report.files} file(s) in corpus/")
+    console.print(f"{report.files} file(s) in data/corpus/")
     if report.removed:
         console.print(f"Removed {len(report.removed)} deleted file(s): {', '.join(report.removed)}")
     console.print(table)
@@ -190,7 +184,7 @@ def status() -> None:
     """Show corpus, build, and chunk status."""
     ws = current_workspace()
     if not ws.is_initialized:
-        console.print("Not initialized. Run init from this folder first.")
+        console.print("Not initialized. Run init first.")
         raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
     rows = paper_statuses(ws, config)
@@ -270,7 +264,7 @@ def chat(
 
     ws = current_workspace()
     if not ws.is_initialized:
-        console.print("Not initialized. Run init from this folder first.")
+        console.print("Not initialized. Run init first.")
         raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
     try:
@@ -377,7 +371,7 @@ def chat(
                 if nb is None:
                     console.print("The last answer used no graph edges.")
                 else:
-                    path = Path(arg) if arg else ws.state_dir / "last_answer_graph.html"
+                    path = Path(arg) if arg else ws.data_dir / "last_answer_graph.html"
                     write_html(nb, path)
                     console.print(f"Wrote {path} ({len(nb.edges)} edges)")
             else:
@@ -394,7 +388,7 @@ def ask(
     """Answer one question and exit."""
     ws = current_workspace()
     if not ws.is_initialized:
-        console.print("Not initialized. Run init from this folder first.")
+        console.print("Not initialized. Run init first.")
         raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
     try:
@@ -470,7 +464,7 @@ def explore(
 
     ws = current_workspace()
     if not ws.is_initialized:
-        console.print("Not initialized. Run init from this folder first.")
+        console.print("Not initialized. Run init first.")
         raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
     try:
@@ -523,7 +517,7 @@ def eval_cmd(
         ",".join(IMPLEMENTED_STRATEGIES), "--strategies", help="Comma-separated strategies."
     ),
     questions: Path | None = typer.Option(
-        None, "--questions", help="Question file (default .research_agent/eval/questions.jsonl)."
+        None, "--questions", help="Question file (default data/eval/questions.jsonl)."
     ),
     sample: int | None = typer.Option(None, "--sample", min=1, help="Random subset size."),
     extraction_only: bool = typer.Option(
@@ -544,10 +538,10 @@ def eval_cmd(
         raise typer.Exit(code=2)
     ws = current_workspace()
     if not ws.is_initialized:
-        console.print("Not initialized. Run init from this folder first.")
+        console.print("Not initialized. Run init first.")
         raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
-    questions_path = questions or ws.state_dir / "eval" / "questions.jsonl"
+    questions_path = questions or ws.data_dir / "eval" / "questions.jsonl"
     try:
         with GraphStore.connect(config) as store:
             if store.embedding_meta() is None:
@@ -570,7 +564,7 @@ def eval_cmd(
                     search=None if extraction_only else Search.from_config(config),
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),
                     extraction_only=extraction_only,
-                    resume=ws.state_dir / "eval" / "runs" / resume if resume else None,
+                    resume=ws.data_dir / "eval" / "runs" / resume if resume else None,
                 )
     except (StoreError, ModelError, DatasetError, ValueError) as e:
         console.print(f"[red]{e}[/red]")
@@ -645,7 +639,7 @@ def serve(port: int = typer.Option(8000, "--port", min=1, max=65535)) -> None:
 
     ws = current_workspace()
     if not ws.is_initialized:
-        console.print("Not initialized. Run init from this folder first.")
+        console.print("Not initialized. Run init first.")
         raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
     # Loopback only, with no option to widen it: the API has no login (spec 2.4).

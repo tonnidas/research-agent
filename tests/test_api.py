@@ -80,7 +80,7 @@ class Rewriter:
 @pytest.fixture
 def ws(tmp_path):
     ws = Workspace(tmp_path)
-    (tmp_path / "corpus").mkdir()
+    (tmp_path / "data" / "corpus").mkdir(parents=True)
     ws.create()
     return ws
 
@@ -208,7 +208,7 @@ def test_entities_and_chunks(ws):
 
 
 def test_eval_runs(ws):
-    run = ws.state_dir / "eval" / "runs" / "20261126T074227Z"
+    run = ws.data_dir / "eval" / "runs" / "20261126T074227Z"
     run.mkdir(parents=True)
     meta = {"started_at": "2026-11-26T07:42:27+00:00", "questions": 2, "strategies": ["vector"]}
     (run / "summary.json").write_text(

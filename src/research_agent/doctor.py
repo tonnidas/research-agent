@@ -56,7 +56,7 @@ def check_neo4j(config: Config, driver_factory: Callable = GraphDatabase.driver)
         return _fail(
             name,
             f"{settings.password_env} is not set",
-            f"Add {settings.password_env}=... to .env in the work directory.",
+            f"Add {settings.password_env}=... to .env in the repo root.",
         )
     try:
         with driver_factory(
@@ -73,22 +73,20 @@ def check_neo4j(config: Config, driver_factory: Callable = GraphDatabase.driver)
             name,
             f"login failed for user '{settings.user}'",
             "The password does not match the one Neo4j was first started with. "
-            "Neo4j keeps the first password in .research_agent/neo4j; use that one or "
+            "Neo4j keeps the first password in data/neo4j; use that one or "
             "clear the folder.",
         )
     except ServiceUnavailable:
         return _fail(
             name,
             f"cannot reach {settings.uri}",
-            "Start Neo4j from the work directory: docker compose -f "
-            "/path/to/research_agent/docker-compose.yml --project-directory . up -d",
+            "Start Neo4j from the repo root: docker compose up -d",
         )
     except Neo4jError as e:
         return _fail(
             name,
             f"query failed: {e}",
-            "Check the Neo4j logs: docker compose -f "
-            "/path/to/research_agent/docker-compose.yml --project-directory . logs neo4j",
+            "Check the Neo4j logs from the repo root: docker compose logs neo4j",
         )
 
     version = records[0]["version"]

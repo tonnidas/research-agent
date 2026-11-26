@@ -1,4 +1,8 @@
-"""Work directory layout, corpus discovery, and the build manifest."""
+"""Project layout, corpus discovery, and the build manifest.
+
+Everything lives in the repo: config.yaml and .env at the root, and all generated
+or local data (PDFs, caches, Neo4j files, eval runs) under data/, which git ignores.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +15,10 @@ from pathlib import Path
 
 from .config import write_default_config
 
-STATE_DIR = ".research_agent"
-STATE_SUBDIRS = (
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = "data"
+DATA_SUBDIRS = (
+    "corpus",
     "cache/parsed",
     "cache/chunks",
     "cache/metadata",
@@ -30,49 +36,49 @@ class Workspace:
     root: Path
 
     @property
-    def corpus_dir(self) -> Path:
-        return self.root / "corpus"
+    def data_dir(self) -> Path:
+        return self.root / DATA_DIR
 
     @property
-    def state_dir(self) -> Path:
-        return self.root / STATE_DIR
+    def corpus_dir(self) -> Path:
+        return self.data_dir / "corpus"
 
     @property
     def config_path(self) -> Path:
-        return self.state_dir / "config.yaml"
+        return self.root / "config.yaml"
 
     @property
     def manifest_path(self) -> Path:
-        return self.state_dir / "manifest.json"
+        return self.data_dir / "manifest.json"
 
     @property
     def parsed_dir(self) -> Path:
-        return self.state_dir / "cache" / "parsed"
+        return self.data_dir / "cache" / "parsed"
 
     @property
     def chunks_dir(self) -> Path:
-        return self.state_dir / "cache" / "chunks"
+        return self.data_dir / "cache" / "chunks"
 
     @property
     def metadata_dir(self) -> Path:
-        return self.state_dir / "cache" / "metadata"
+        return self.data_dir / "cache" / "metadata"
 
     @property
     def extraction_dir(self) -> Path:
-        return self.state_dir / "cache" / "extraction"
+        return self.data_dir / "cache" / "extraction"
 
     @property
     def sessions_dir(self) -> Path:
-        return self.state_dir / "sessions"
+        return self.data_dir / "sessions"
 
     @property
     def is_initialized(self) -> bool:
-        return self.config_path.exists()
+        return self.data_dir.is_dir() and self.config_path.exists()
 
     def create(self) -> bool:
-        """Create the state folder and default config. Returns True if config was new."""
-        for sub in STATE_SUBDIRS:
-            (self.state_dir / sub).mkdir(parents=True, exist_ok=True)
+        """Create data/ and, if missing, a default config. Returns True if config was new."""
+        for sub in DATA_SUBDIRS:
+            (self.data_dir / sub).mkdir(parents=True, exist_ok=True)
         if self.config_path.exists():
             return False
         write_default_config(self.config_path)
@@ -84,7 +90,8 @@ class Workspace:
         return sorted(p for p in self.corpus_dir.rglob("*") if p.suffix.lower() == ".pdf")
 
     def rel(self, path: Path) -> str:
-        return path.relative_to(self.root).as_posix()
+        """Path relative to data/, e.g. corpus/x.pdf (the manifest's keys)."""
+        return path.relative_to(self.data_dir).as_posix()
 
     def clear_build_cache(self) -> None:
         """Remove the manifest and pipeline caches. Graph data is not touched."""
@@ -95,7 +102,8 @@ class Workspace:
 
 
 def current_workspace() -> Workspace:
-    return Workspace(Path.cwd())
+    """The repo's own layout; commands work from any folder."""
+    return Workspace(REPO_ROOT)
 
 
 def file_sha256(path: Path) -> str:

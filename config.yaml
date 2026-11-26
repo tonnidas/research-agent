@@ -1,0 +1,63 @@
+neo4j:
+  uri: bolt://127.0.0.1:7687
+  user: neo4j
+  password_env: NEO4J_PASSWORD
+  database: neo4j
+models:
+  answer:
+    provider: bedrock
+    model: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    max_tokens: 1024
+  agent:
+    provider: bedrock
+    model: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    max_tokens: 1024
+  extractor:
+    provider: bedrock
+    model: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    max_tokens: 2048
+  judge:
+    provider: bedrock
+    model: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    max_tokens: 2048
+  embeddings:
+    provider: ollama
+    model: nomic-embed-text
+ollama:
+  base_url: http://127.0.0.1:11434
+anthropic:
+  api_key_env: ANTHROPIC_API_KEY
+openai:
+  api_key_env: OPENAI_API_KEY
+groq:
+  api_key_env: GROQ_API_KEY
+chunking:
+  target_tokens: 400
+  overlap_tokens: 50
+retrieval:
+  top_k: 8
+  keyword: true
+  reranker:
+    provider: bedrock
+    model: cohere.rerank-v3-5:0
+  candidates: 50
+metadata:
+  enabled: true
+  mailto: null
+extraction:
+  enabled: true
+  section_kinds:
+  - abstract
+  - introduction
+  - method
+  - body
+  - experiments
+  - conclusion
+  - page
+resolution:
+  enabled: true
+  similarity_threshold: 0.88
+  llm_confirm: true
+bedrock:
+  region: us-west-2
+  profile: null

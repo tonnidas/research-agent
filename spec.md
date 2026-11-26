@@ -53,19 +53,19 @@ from several papers. That is what this tool adds.
 
 ## 2. Usage
 
-### Work directory
+### Project layout
 
-The user creates a work directory and fills `corpus/` with PDFs. Every command
-runs from inside the work directory. All state lives in `.research_agent/`.
+Everything lives in the repo. `config.yaml` and `.env` sit at the root; all
+local and generated data goes under `data/`, which git ignores. Commands work
+from any folder.
 
 ```text
-my_research/
-├── corpus/                  # user-provided PDFs
-│   ├── 2010.13902.pdf
-│   ├── ...
-│   └── papers.txt           # optional: extra arXiv IDs to download
-└── .research_agent/         # created by init
-    ├── config.yaml          # models, chunking, schema, Neo4j connection
+research_agent/
+├── config.yaml              # models, chunking, retrieval, Neo4j connection
+├── .env                     # NEO4J_PASSWORD and API keys (not in git)
+├── docker-compose.yml       # Neo4j, data in data/neo4j/
+└── data/                    # not in git
+    ├── corpus/              # user-provided PDFs
     ├── manifest.json        # per-file hash and completed pipeline stages
     ├── cache/
     │   ├── parsed/          # extracted text per paper
@@ -85,7 +85,7 @@ my_research/
 
 All commands are `python research_agent.py <command>`.
 
-- **`init`**: create `.research_agent/` with a default `config.yaml`, then run
+- **`init`**: create `data/` (and `config.yaml` if missing), then run
   the full build pipeline (section 5). Idempotent: unchanged files are skipped
   by content hash, and an interrupted run resumes at the last completed stage.
   - `--rebuild`: drop all state and rebuild from scratch.
@@ -150,8 +150,8 @@ All commands are `python research_agent.py <command>`.
   when it differs.
 - `/graph` draws the edges around the last answer's linked entities whose
   supporting passages were among its retrieved passages. With no file it
-  writes `.research_agent/last_answer_graph.html`.
-- Sessions are saved to `.research_agent/sessions/<start time>.json` on
+  writes `data/last_answer_graph.html`.
+- Sessions are saved to `data/sessions/<start time>.json` on
   `/save`, `/new`, `/exit`, and end of input.
 
 ### Web API and UI
@@ -208,12 +208,10 @@ Network exposure:
   To reach it from another machine, use an SSH local port forward rather
   than a wider bind.
 - Neo4j's ports in `docker-compose.yml` are published to `127.0.0.1` only,
-  and its password comes from the work directory's `.env` through
+  and its password comes from the repo root's `.env` through
   `${NEO4J_PASSWORD:?set in .env}`. Authentication is never disabled.
-- Neo4j Community has one database per server, so each work directory runs
-  its own container: compose is started from the work directory with
-  `--project-directory .`, the project name comes from the directory name,
-  and data goes to `.research_agent/neo4j/`.
+- Neo4j Community has one database per server. The project uses one
+  corpus, one container (`research-agent-neo4j`), and data in `data/neo4j/`.
 
 ### Example
 
@@ -266,7 +264,6 @@ question
 research_agent/
 ├── research_agent.py        # entry point, calls research_agent.cli:app
 ├── docker-compose.yml       # Neo4j
-├── .env.example             # template for the repo .env (API keys)
 ├── environment.yml          # conda env research_agent (Python 3.11)
 ├── pyproject.toml           # package metadata and dependencies
 ├── README.md
@@ -274,7 +271,7 @@ research_agent/
 ├── src/research_agent/
 │   ├── cli.py               # Typer commands
 │   ├── config.py            # config.yaml schema (Pydantic) and loading
-│   ├── workspace.py         # work dir discovery, manifest, stage tracking
+│   ├── workspace.py         # project paths (data/), manifest, stage tracking
 │   ├── doctor.py            # environment checks for the doctor command
 │   ├── models.py            # LLM and embedding factory (section 8)
 │   ├── db.py                # Neo4j driver, schema setup, constraints, indexes
@@ -786,9 +783,9 @@ with the same config, corpus, and question file regenerates the same tables
 2. `ollama pull gemma4:12b-mlx` and `ollama pull nomic-embed-text`.
 3. `conda env create -f environment.yml` (first time) or
    `conda activate research_agent && pip install -e ".[dev]"`.
-4. Create a work directory with `corpus/` and add PDFs.
-5. In the work directory, put `NEO4J_PASSWORD` in `.env`, then start Neo4j:
-   `docker compose -f <repo>/docker-compose.yml --project-directory . up -d`.
+4. Put PDFs in `data/corpus/`.
+5. Put `NEO4J_PASSWORD` in `.env` at the repo root, then start Neo4j from the
+   root: `docker compose up -d`.
 6. Start Ollama (`ollama serve`, or the desktop app).
 7. Export API keys for any hosted provider in `config.yaml`.
 8. `python research_agent.py doctor`, then `python research_agent.py init`.

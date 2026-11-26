@@ -1,49 +1,49 @@
 # research_agent
 
-An agentic GraphRAG research assistant for a folder of research papers. It
+A prototype GraphRAG research assistant for a folder of research papers. It
 builds a knowledge graph and a vector index from the PDFs, then answers
-questions that span many papers. Every answer cites the passages it used and
-shows the graph path behind it, or says the corpus does not support an
-answer.
-
-**Status:** in development. Working so far (M0 to M10 in [spec.md](spec.md)):
-`doctor`; `init` and `status` for every build stage (parse, chunk, embed,
-metadata, extract, resolve); `ask` with vector, graph, hybrid, or agent
-(`auto`) retrieval and cited answers; `chat` with follow-up rewriting and
-slash commands; `explore` with an HTML graph view; and `eval` for the four
-strategies and for extraction quality. Other commands and strategies print
-which milestone adds them.
+questions that span many papers. Every answer cites the passages it used, or
+says the papers do not support an answer.
 
 ## How It Works
 
 ```text
-corpus/*.pdf --> parse --> chunk --> embed --> extract --> resolve --> Neo4j
-                                                                       |
-question --> LangGraph agent --> vector + graph retrieval <-----------+
-         --> answer with citations and graph path, or a refusal
+data/corpus/*.pdf --> parse --> chunk --> embed --> extract --> resolve --> Neo4j
+                                                                            |
+question --> retrieve (vector + keyword + graph) --> rerank <---------------+
+         --> answer with citations, or a refusal
 ```
 
-- **Graph and vectors:** Neo4j stores entities, relationships, provenance,
-  and chunk embeddings.
-- **Retrieval:** vector plus keyword (BM25) search, with an optional reranker
-  (Bedrock Cohere Rerank).
-- **Models:** local models through Ollama by default; Anthropic, OpenAI,
-  Groq, and Amazon Bedrock can be configured per role.
-- **Interfaces:** a CLI, a local FastAPI service, and Streamlit and Gradio
-  front ends.
-- **Evaluation:** a benchmark comparing vector, graph, hybrid, and agent
-  retrieval.
+## Project Layout
 
-## Requirements
-
-- [Conda](https://docs.conda.io/) (Miniconda is enough); the project uses
-  the `research_agent` environment with Python 3.11
-- Docker Desktop (for Neo4j)
-- [Ollama](https://ollama.com/) with `gemma4:12b-mlx` and `nomic-embed-text`
+```text
+research_agent/
+├── research_agent.py      # CLI entry point
+├── config.yaml            # models, retrieval, and Neo4j settings
+├── .env                   # NEO4J_PASSWORD and API keys (not in git)
+├── docker-compose.yml     # Neo4j
+├── src/research_agent/
+│   ├── cli.py             # every command
+│   ├── pipeline/          # parse, chunk, embed, metadata, extract, resolve
+│   ├── retrieval/         # passage search, graph retrieval, fusion, citations
+│   ├── answer.py          # answer generation and citation checks
+│   ├── agent.py           # the auto strategy (LangGraph)
+│   ├── chat.py            # chat session
+│   ├── eval/              # benchmark and report
+│   ├── api/               # FastAPI service
+│   └── ui/                # Streamlit and Gradio apps
+├── tests/
+└── data/                  # everything local (not in git)
+    ├── corpus/            # your PDFs
+    ├── cache/             # parsed text, chunks, metadata, extractions
+    ├── neo4j/             # database files
+    ├── eval/              # questions, gold edges, runs
+    └── sessions/          # saved chats
+```
 
 ## Setup
 
-1. Create or update the conda environment and install the package:
+1. Create the conda environment and install the package:
 
    ```bash
    conda env create -f environment.yml   # first time only
@@ -51,106 +51,87 @@ question --> LangGraph agent --> vector + graph retrieval <-----------+
    pip install -e ".[dev]"
    ```
 
-2. Pull the local models:
+2. Pull the embedding model (and `gemma4:12b-mlx` if `config.yaml` uses
+   Ollama for chat):
 
    ```bash
-   ollama pull gemma4:12b-mlx
    ollama pull nomic-embed-text
    ```
 
-3. Create a work directory with your PDFs:
-
-   ```text
-   my_research/
-   └── corpus/
-       ├── paper1.pdf
-       └── paper2.pdf
-   ```
-
-4. Create `.env` in the work directory with a Neo4j password of at least 8
-   characters. Neo4j stores it on first start, so set it before step 5:
+3. Create `.env` in the repo root. Set the Neo4j password (at least 8
+   characters) before step 4: Neo4j stores it on first start, and changing it
+   later has no effect. Add API keys only for hosted providers that
+   `config.yaml` uses.
 
    ```bash
-   cd my_research
-   echo "NEO4J_PASSWORD=$(openssl rand -base64 24)" > .env && chmod 600 .env
+   NEO4J_PASSWORD=<at least 8 characters>
+   # ANTHROPIC_API_KEY=...
+   # OPENAI_API_KEY=...
+   # GROQ_API_KEY=...
    ```
 
-5. Start Neo4j from the work directory. Each work directory gets its own
-   container, with data in `.research_agent/neo4j/`, published on `127.0.0.1`
-   only:
+   Run `chmod 600 .env` so only you can read it.
+
+4. Start Neo4j (published on `127.0.0.1` only, data in `data/neo4j/`):
 
    ```bash
-   docker compose -f /path/to/research_agent/docker-compose.yml --project-directory . up -d
+   docker compose up -d
    ```
 
-   To run two corpora at once, start the second with other ports, for example
-   `NEO4J_BOLT_PORT=7688 NEO4J_HTTP_PORT=7475`, and set `neo4j.uri` in its
-   `config.yaml` to `bolt://127.0.0.1:7688`.
-
-6. Start Ollama (`ollama serve`, or open the desktop app).
-
-7. Export API keys only if `config.yaml` uses a hosted provider:
+5. Check the setup:
 
    ```bash
-   export ANTHROPIC_API_KEY=...
-   export OPENAI_API_KEY=...
-   export GROQ_API_KEY=...
+   python research_agent.py doctor
    ```
 
-   Bedrock uses your AWS credentials instead of an API key. Set
-   `bedrock.region` and `bedrock.profile` in `config.yaml`, or leave them empty
-   to use `AWS_REGION` and `AWS_PROFILE`.
+`config.yaml` uses Amazon Bedrock (Claude Haiku answers, Claude Sonnet judges,
+Cohere Rerank in `us-west-2`), which needs AWS credentials. To run fully
+local, set each model to `provider: ollama` and remove the reranker.
 
-## Usage
+## Run
 
-Run every command from inside the work directory:
+Put PDFs in `data/corpus/`, then:
 
 ```bash
-cd my_research
-python /path/to/research_agent/research_agent.py doctor   # check Neo4j, Ollama, models, keys
-python /path/to/research_agent/research_agent.py init     # build the graph and index
-python /path/to/research_agent/research_agent.py chat     # interactive session
+python research_agent.py init                  # build the graph and index
+python research_agent.py ask "How do GRACE and GCA generate graph views?"
+python research_agent.py chat                  # multi-turn, /help for commands
 ```
 
-| Command | Purpose |
+| Command | What it does |
 |---|---|
-| `init` | Build or resume the pipeline for `corpus/`. |
+| `init` | Build or resume the pipeline for `data/corpus/`. |
 | `sync` | Apply added, changed, or removed PDFs. |
-| `status` | Show corpus, graph, and model status. |
-| `doctor` | Check dependencies and print fixes. |
+| `status` | Per-paper build status and counts. |
+| `doctor` | Check Neo4j, Ollama, models, and keys. |
+| `ask "<question>"` | One answer; `--strategy`, `--json`, `--trace`. |
 | `chat` | Multi-turn chat with citations and `/why` traces. |
-| `ask "<question>"` | One question; `--strategy`, `--json`, `--trace`. |
-| `explore "<entity>"` | Show an entity's neighborhood; `--html` for a graph view. |
-| `eval` | Run the benchmark and write a report; `--resume <run-id>` continues an interrupted run. |
-| `export` | Export the graph to CSV or GraphML. |
-| `serve` | Start the local FastAPI service on `127.0.0.1:8000`. |
-| `ui` | Start the Streamlit app, or `--app gradio` for the chat demo. |
+| `explore "<entity>"` | An entity's neighbors; `--html` for a graph view. |
+| `eval` | Run the benchmark in `data/eval/` and write a report. |
+| `serve` | Local API on `127.0.0.1:8000`. |
+| `ui` | Streamlit app, or `--app gradio` for the chat demo. |
+
+### Web UI
+
+In two terminals:
+
+```bash
+python research_agent.py serve             # API, docs at http://127.0.0.1:8000/docs
+python research_agent.py ui                # http://127.0.0.1:8501
+```
 
 ### Browsing the Graph
 
-Open the Neo4j console at <http://127.0.0.1:7474> (user `neo4j`, password from
-the work directory's `.env`). For example, who authored which papers:
+Open <http://127.0.0.1:7474> (user `neo4j`, password from `.env`):
 
 ```cypher
-MATCH (r:Researcher)-[a:AUTHORED]->(p:Paper)
-WITH p, r, a ORDER BY a.position
-RETURN p.title, p.year, p.venue, collect(r.name) AS authors
+MATCH (a:Paper)-[c:CITES]->(b:Paper) RETURN a.title, b.title
 ```
 
-Citations between papers in the corpus:
+Design details: [spec.md](spec.md).
 
-```cypher
-MATCH (a:Paper)-[c:CITES]->(b:Paper) RETURN a.title, b.title, c.found_by
-```
-
-Full command reference, data model, and evaluation plan: [spec.md](spec.md).
-
-## Development
+## Tests
 
 ```bash
-conda activate research_agent
 pytest
 ```
-
-Integration tests that need Neo4j are marked and skipped unless Neo4j is
-running.

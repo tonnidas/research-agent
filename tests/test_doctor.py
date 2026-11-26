@@ -63,7 +63,7 @@ def test_neo4j_too_old(password):
     ("error", "hint"),
     [
         (AuthError("bad credentials"), "password"),
-        (ServiceUnavailable("down"), "--project-directory . up -d"),
+        (ServiceUnavailable("down"), "docker compose up -d"),
     ],
 )
 def test_neo4j_errors(password, error, hint):

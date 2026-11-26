@@ -18,15 +18,10 @@ htmlcov/
 # Secrets (API keys, NEO4J_PASSWORD)
 .env
 .env.*
-!.env.example
 .streamlit/secrets.toml
 
-# Work directory state (graph data, caches, sessions, eval runs)
-.research_agent/
-
-# Local corpora and sample work directories
-corpus/
-work/
+# Local data: PDFs, caches, Neo4j files, eval questions and runs, sessions
+data/
 
 # Generated HTML graph exports
 *.html

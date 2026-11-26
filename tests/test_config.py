@@ -44,7 +44,7 @@ def test_workspace_create_is_idempotent(tmp_path):
     ws = Workspace(tmp_path)
     assert ws.create() is True
     assert ws.config_path.exists()
-    assert (ws.state_dir / "cache" / "chunks").is_dir()
+    assert (ws.data_dir / "cache" / "chunks").is_dir()
     ws.config_path.write_text("chunking: {target_tokens: 300}\n")
     assert ws.create() is False
     assert "300" in ws.config_path.read_text()

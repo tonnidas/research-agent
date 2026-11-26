@@ -17,9 +17,9 @@ APP = str(Path(__file__).parents[1] / "src" / "research_agent" / "ui" / "streaml
 @pytest.fixture
 def ws(tmp_path):
     ws = Workspace(tmp_path)
-    (tmp_path / "corpus").mkdir()
+    (tmp_path / "data" / "corpus").mkdir(parents=True)
     ws.create()
-    run = ws.state_dir / "eval" / "runs" / "20261126T074227Z"
+    run = ws.data_dir / "eval" / "runs" / "20261126T074227Z"
     run.mkdir(parents=True)
     summary = {
         "meta": {"started_at": "x", "questions": 1, "strategies": ["vector"], "models": {}},

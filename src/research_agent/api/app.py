@@ -231,7 +231,7 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, "no such chunk")
         return asdict(hits[0])
 
-    runs_dir = s.ws.state_dir / "eval" / "runs"
+    runs_dir = s.ws.data_dir / "eval" / "runs"
 
     @app.get("/eval/runs", response_model=list[EvalRunSummary])
     def eval_runs() -> list[EvalRunSummary]:

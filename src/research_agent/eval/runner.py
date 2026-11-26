@@ -195,7 +195,7 @@ def run_eval(
         )
     if extraction_only:
         strategies = []
-    gold_edges_path = gold_edges_path or ws.state_dir / "eval" / "gold_edges.jsonl"
+    gold_edges_path = gold_edges_path or ws.data_dir / "eval" / "gold_edges.jsonl"
     if extraction_only and not gold_edges_path.exists():
         raise ValueError(f"{gold_edges_path} does not exist")
     questions = load_questions(questions_path) if strategies else []
@@ -225,7 +225,7 @@ def run_eval(
             except json.JSONDecodeError:  # a line cut off when the run was killed
                 continue
     else:
-        base = ws.state_dir / "eval" / "runs" / started.strftime("%Y%m%dT%H%M%SZ")
+        base = ws.data_dir / "eval" / "runs" / started.strftime("%Y%m%dT%H%M%SZ")
         run_dir, n = base, 1
         while run_dir.exists():  # two runs in the same second
             run_dir, n = base.with_name(f"{base.name}-{n}"), n + 1

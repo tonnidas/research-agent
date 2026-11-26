@@ -254,7 +254,7 @@ def _resolve_and_write(ws, config, manifest, present, resources, refresh, report
         for pid in papers:
             for c in json.loads((ws.chunks_dir / cache_name(pid)).read_text()):
                 chunk_texts[c["id"]] = c["text"]
-        decisions_path = ws.state_dir / "cache" / "resolution.json"
+        decisions_path = ws.data_dir / "cache" / "resolution.json"
         stored = json.loads(decisions_path.read_text()) if decisions_path.exists() else {}
         same_setup = stored.get("version") == RESOLVE_VERSION
         decisions = stored.get("decisions", {}) if same_setup and refresh != "resolve" else {}
@@ -268,7 +268,7 @@ def _resolve_and_write(ws, config, manifest, present, resources, refresh, report
             decision_cache=decisions,
         )
         write_json_atomic(decisions_path, {"version": RESOLVE_VERSION, "decisions": decisions})
-        write_json_atomic(ws.state_dir / "cache" / "resolution_merges.json", resolution.merges)
+        write_json_atomic(ws.data_dir / "cache" / "resolution_merges.json", resolution.merges)
     else:
         resolution = identity(all_extractions)
     report.resolution = resolution.stats
