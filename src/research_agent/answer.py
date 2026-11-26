@@ -10,6 +10,7 @@ from langchain_core.language_models import BaseChatModel
 from .db import ChunkHit, GraphStore
 from .models import Embedder
 from .retrieval.evidence import check_citations, format_evidence, pages
+from .retrieval.graph import graph_retrieve
 from .retrieval.vector import vector_search
 
 NOT_SUPPORTED = "NOT_SUPPORTED"
@@ -21,6 +22,9 @@ Rules:
 - End every sentence that states a fact with the numbers of the passages that support it, \
 for example [2] or [1][3]. Use only the numbers given.
 - Use no outside knowledge. Do not guess.
+- Graph facts, when given, are relationships extracted from the passages, with the numbers \
+of the passages that state them. Use them to connect information across papers, but cite \
+the passages, and only if a passage supports the sentence.
 - If the passages do not contain the answer, reply with exactly {NOT_SUPPORTED} and nothing else.
 - Be concise: a few sentences, or a short list when the question asks for several items."""
 
@@ -46,19 +50,28 @@ class AnswerResult:
     retrieved: list[ChunkHit]
     warnings: list[str] = field(default_factory=list)
     trace: dict = field(default_factory=dict)
+    graph_paths: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
-def generate_answer(question: str, hits: list[ChunkHit], llm: BaseChatModel) -> dict:
+def generate_answer(
+    question: str, hits: list[ChunkHit], llm: BaseChatModel, facts: list[str] | None = None
+) -> dict:
     """Ask the LLM to answer from the hits. Returns answer text, refusal flag, usage."""
     if not hits:
         return {"text": "", "refused": True, "usage": {}}
+    graph = ""
+    if facts:
+        graph = "Graph facts:\n" + "\n".join(f"- {f}" for f in facts) + "\n\n"
     message = llm.invoke(
         [
             ("system", SYSTEM_PROMPT),
-            ("human", f"Passages:\n\n{format_evidence(hits)}\n\nQuestion: {question}"),
+            (
+                "human",
+                f"{graph}Passages:\n\n{format_evidence(hits)}\n\nQuestion: {question}",
+            ),
         ]
     )
     text = message.content if isinstance(message.content, str) else str(message.content)
@@ -75,28 +88,51 @@ def ask(
     llm_id: str,
     top_k: int,
     strategy: str = "vector",
+    cypher_llm: BaseChatModel | None = None,
 ) -> AnswerResult:
-    t0 = time.perf_counter()
-    hits = vector_search(store, emb, question, top_k)
-    t1 = time.perf_counter()
-    generated = generate_answer(question, hits, llm)
-    t2 = time.perf_counter()
+    """Retrieve with the given strategy and answer with citations.
 
-    trace = {
-        "retrieval": {
+    cypher_llm writes Text2Cypher queries for the graph strategy; without it the graph
+    strategy uses templates only.
+    """
+    t0 = time.perf_counter()
+    facts: list[str] = []
+    paths: list[str] = []
+    if strategy == "graph":
+        g = graph_retrieve(store, question, top_k, cypher_llm)
+        hits, facts, paths = g.hits, g.facts, g.paths
+        retrieval = {
+            "strategy": "graph",
+            "top_k": top_k,
+            "linked_entities": [f"{x.label}:{x.name}" for x in g.linked],
+            "paths": paths,
+            "facts": facts,
+            "cypher": g.cypher,
+            "note": g.note,
+            "hits": [h.id for h in hits],
+        }
+    else:
+        hits = vector_search(store, emb, question, top_k)
+        retrieval = {
             "strategy": "vector",
             "top_k": top_k,
             "embedding_model": emb.id,
             "hits": [{"chunk_id": h.id, "score": round(h.score, 4)} for h in hits],
-        },
+        }
+    t1 = time.perf_counter()
+    generated = generate_answer(question, hits, llm, facts)
+    t2 = time.perf_counter()
+
+    trace = {
+        "retrieval": retrieval,
         "llm": {"model": llm_id, "usage": generated["usage"]},
         "seconds": {"retrieval": round(t1 - t0, 2), "answer": round(t2 - t1, 2)},
     }
-    if strategy != "vector":
+    if strategy not in ("vector", "graph"):
         trace["note"] = f"strategy '{strategy}' falls back to vector until it is implemented"
 
     if generated["refused"]:
-        return AnswerResult(question, strategy, "", True, [], hits, trace=trace)
+        return AnswerResult(question, strategy, "", True, [], hits, trace=trace, graph_paths=paths)
 
     check = check_citations(generated["text"], len(hits))
     warnings = []
@@ -118,4 +154,6 @@ def ask(
         )
         for n in sorted(check.cited)
     ]
-    return AnswerResult(question, strategy, check.answer, False, citations, hits, warnings, trace)
+    return AnswerResult(
+        question, strategy, check.answer, False, citations, hits, warnings, trace, paths
+    )

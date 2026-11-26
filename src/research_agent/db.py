@@ -5,13 +5,28 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from neo4j import Driver, GraphDatabase
+from neo4j import READ_ACCESS, Driver, GraphDatabase, unit_of_work
 from neo4j.exceptions import AuthError, ServiceUnavailable
+from neo4j.graph import Node, Path, Relationship
 
 from .config import Config
 from .pipeline.extract import ENTITY_TYPES, PAPER, SIGNATURES
 
 VECTOR_INDEX = "chunk_embedding"
+# Relationships graph retrieval may traverse. Chunk structure (PART_OF, NEXT,
+# MENTIONED_IN) is reached only through provenance, never traversed.
+TRAVERSABLE = (
+    "PROPOSES",
+    "EVALUATED_ON",
+    "COMPARES_WITH",
+    "ADDRESSES",
+    "EXTENDS",
+    "USES",
+    "AUTHORED",
+    "AFFILIATED_WITH",
+    "CITES",
+)
+GRAPH_LABELS = ("Paper", "Researcher", "Institution", *ENTITY_TYPES)
 
 
 class StoreError(Exception):
@@ -387,3 +402,165 @@ class GraphStore:
             )
             rows += [{"label": label, **dict(r)} for r in records]
         return rows
+
+    # Graph retrieval ----------------------------------------------------
+
+    def entity_catalog(self) -> list[dict]:
+        """Every linkable node: extracted entities, papers (by title), and researchers."""
+        rows = self.entities()
+        rows += [
+            {"label": "Paper", **dict(r)}
+            for r in self._run(
+                "MATCH (p:Paper) RETURN p.id AS id, p.title AS name, "
+                "[x IN [p.title, p.parsed_title] WHERE x IS NOT NULL] AS aliases"
+            )
+        ]
+        rows += [
+            {"label": "Researcher", **dict(r)}
+            for r in self._run(
+                "MATCH (r:Researcher) RETURN r.id AS id, r.name AS name, [r.name] AS aliases"
+            )
+        ]
+        return rows
+
+    def expand_paths(self, label: str, node_id: str, max_hops: int, limit: int) -> list[dict]:
+        """Paths of 1..max_hops traversable relationships from one node, shortest first."""
+        if label not in GRAPH_LABELS:
+            raise ValueError(f"unknown label {label}")
+        hops = int(max_hops)
+        records = self._run(
+            f"MATCH path = (start:{label} {{id: $id}})-[rels*1..{hops}]-(end) "
+            "WHERE all(r IN rels WHERE type(r) IN $types) "
+            "RETURN path ORDER BY length(path) LIMIT $limit",
+            id=node_id,
+            types=list(TRAVERSABLE),
+            limit=limit,
+        )
+        paths = [path_to_dict(r["path"]) for r in records]
+        # Relationship uniqueness still allows revisiting a node (A-B-A); drop those.
+        return [p for p in paths if len({n["id"] for n in p["nodes"]}) == len(p["nodes"])]
+
+    def shortest_paths(
+        self, a: tuple[str, str], b: tuple[str, str], max_hops: int, limit: int = 10
+    ) -> list[dict]:
+        for label in (a[0], b[0]):
+            if label not in GRAPH_LABELS:
+                raise ValueError(f"unknown label {label}")
+        hops = int(max_hops)
+        records = self._run(
+            f"MATCH (x:{a[0]} {{id: $a}}), (y:{b[0]} {{id: $b}}) "
+            f"MATCH path = allShortestPaths((x)-[rels*1..{hops}]-(y)) "
+            "WHERE all(r IN rels WHERE type(r) IN $types) "
+            "RETURN path LIMIT $limit",
+            a=a[1],
+            b=b[1],
+            types=list(TRAVERSABLE),
+            limit=limit,
+        )
+        return [path_to_dict(r["path"]) for r in records]
+
+    def paths_through(
+        self,
+        a: tuple[str, str],
+        b: tuple[str, str],
+        label: str,
+        max_each: int = 2,
+        limit: int = 50,
+    ) -> list[dict]:
+        """Paths from a to b that pass through a node with the given label, for
+        questions such as "which datasets do A and B share"."""
+        for lbl in (a[0], b[0], label):
+            if lbl not in GRAPH_LABELS:
+                raise ValueError(f"unknown label {lbl}")
+        hops = int(max_each)
+        records = self._run(
+            f"MATCH p1 = (x:{a[0]} {{id: $a}})-[r1*1..{hops}]-(m:{label}), "
+            f"p2 = (m)-[r2*1..{hops}]-(y:{b[0]} {{id: $b}}) "
+            "WHERE all(r IN r1 + r2 WHERE type(r) IN $types) "
+            "RETURN p1, p2 ORDER BY length(p1) + length(p2) LIMIT $limit",
+            a=a[1],
+            b=b[1],
+            types=list(TRAVERSABLE),
+            limit=limit,
+        )
+        out = []
+        for r in records:
+            first, second = path_to_dict(r["p1"]), path_to_dict(r["p2"])
+            nodes = first["nodes"] + second["nodes"][1:]
+            if len({n["id"] for n in nodes}) == len(nodes):
+                out.append({"nodes": nodes, "rels": first["rels"] + second["rels"]})
+        return out
+
+    def chunks_by_ids(self, ids: list[str]) -> list[ChunkHit]:
+        records = self._run(
+            "UNWIND $ids AS cid MATCH (c:Chunk {id: cid})-[:PART_OF]->(p:Paper) "
+            "RETURN c.id AS id, c.text AS text, p.id AS paper_id, p.title AS paper_title, "
+            "c.section_title AS section_title, c.section_kind AS section_kind, "
+            "c.page_start AS page_start, c.page_end AS page_end, 0.0 AS score",
+            ids=ids,
+        )
+        by_id = {r["id"]: ChunkHit(**dict(r)) for r in records}
+        return [by_id[i] for i in ids if i in by_id]
+
+    def front_chunk(self, paper_id: str) -> str | None:
+        """First chunk of a paper; it carries the title and author list."""
+        records = self._run(
+            "MATCH (c:Chunk)-[:PART_OF]->(:Paper {id: $pid}) "
+            "RETURN c.id AS id ORDER BY c.section_index, c.chunk_index LIMIT 1",
+            pid=paper_id,
+        )
+        return records[0]["id"] if records else None
+
+    def mention_chunks(self, label: str, node_id: str, limit: int = 2) -> list[str]:
+        """Chunks that mention an extracted entity, most-cited papers first."""
+        if label not in ENTITY_TYPES:
+            return []
+        records = self._run(
+            f"MATCH (:{label} {{id: $id}})-[:MENTIONED_IN]->(c:Chunk) "
+            "RETURN c.id AS id ORDER BY c.section_index, c.chunk_index LIMIT $limit",
+            id=node_id,
+            limit=limit,
+        )
+        return [r["id"] for r in records]
+
+    def run_read_only(self, cypher: str, params: dict | None = None, timeout_s: float = 5.0):
+        """Run generated Cypher in a read transaction with a timeout."""
+
+        @unit_of_work(timeout=timeout_s)
+        def work(tx):
+            return list(tx.run(cypher, params or {}))
+
+        with self._driver.session(database=self._db, default_access_mode=READ_ACCESS) as s:
+            return s.execute_read(work)
+
+    def schema_summary(self) -> str:
+        """Node labels and relationship patterns present in the graph, for Text2Cypher."""
+        records = self._run(
+            "MATCH (a)-[r]->(b) WHERE type(r) IN $types "
+            "RETURN DISTINCT labels(a)[0] AS a, type(r) AS r, labels(b)[0] AS b",
+            types=list(TRAVERSABLE),
+        )
+        return "\n".join(f"(:{x['a']})-[:{x['r']}]->(:{x['b']})" for x in records)
+
+
+def node_to_dict(node: Node) -> dict:
+    label = next((lbl for lbl in GRAPH_LABELS if lbl in node.labels), next(iter(node.labels), ""))
+    name = node.get("name") or node.get("title") or node.get("id")
+    return {"label": label, "id": node.get("id"), "name": name}
+
+
+def rel_to_dict(rel: Relationship) -> dict:
+    return {
+        "type": rel.type,
+        "start": rel.start_node.get("id"),
+        "end": rel.end_node.get("id"),
+        "source_chunk_ids": list(rel.get("source_chunk_ids") or []),
+        "support": rel.get("support"),
+    }
+
+
+def path_to_dict(path: Path) -> dict:
+    return {
+        "nodes": [node_to_dict(n) for n in path.nodes],
+        "rels": [rel_to_dict(r) for r in path.relationships],
+    }

@@ -367,8 +367,9 @@ graph answers citable.
 - Uniqueness constraint on `id` for every node label.
 - Vector index `chunk_embedding` on `Chunk.embedding`, cosine similarity,
   dimension taken from the embedding model (768 for `nomic-embed-text`).
-- Full-text index on `name` and `aliases` for all entity labels, used for
-  entity linking at query time.
+- No full-text index: entity linking matches the question against an
+  in-memory catalog of entity names and aliases (section 6), which is exact
+  and fast at this corpus size.
 
 ## 5. Build Pipeline
 
@@ -480,14 +481,35 @@ sees chunks, so citations always point to real text.
 - **vector**: embed the question, top-k chunks from the vector index
   (default k = 8).
 - **graph**:
-  1. Link entities in the question with the full-text index plus an LLM
-     check.
-  2. Run Cypher. First try a library of parameterized templates (one-hop
-     lookup, two-hop paths, aggregation by type). Fall back to Text2Cypher
-     with the schema in the prompt. Generated Cypher is read-only and runs
-     with a row limit and timeout.
-  3. Collect `source_chunk_ids` from every matched edge and return those
-     chunks.
+  1. **Link entities:** find catalog names and aliases (extracted entities,
+     paper titles, researcher names) that appear in the question as whole
+     words. Overlapping matches keep the longest; names of 1-2 characters
+     must match case-sensitively.
+  2. **Answer type:** the label whose keyword comes first in the question
+     ("Which *datasets* ... methods ...") is the asked-for label.
+  3. **Template queries** over the traversable relationships (`PROPOSES`,
+     `EVALUATED_ON`, `COMPARES_WITH`, `ADDRESSES`, `EXTENDS`, `USES`,
+     `AUTHORED`, `AFFILIATED_WITH`, `CITES`):
+     - paths of 1-3 hops from each linked entity;
+     - shortest paths (up to 4 hops) between each pair of linked entities;
+     - paths between a pair that pass through a node of the asked-for label
+       ("datasets used by both GAT and GRACE").
+  4. **Ranking:** paths score higher when they end at the asked-for label,
+     pass through other linked entities, or connect two of them, and lower
+     per hop and when they wander into researchers or institutions the
+     question did not ask about. The top 12 paths are kept.
+  5. **Text2Cypher**, only when no template returns a path: the agent model
+     writes one query from the graph schema. It must start with `MATCH` or
+     `WITH`, may not contain write or admin keywords (`CREATE`, `MERGE`,
+     `DELETE`, `SET`, `CALL`, ...), gets `LIMIT 50` if it has none, and runs
+     in a read-only session with a 5-second timeout. Neo4j itself rejects
+     writes in a read session.
+  6. **Evidence:** the `source_chunk_ids` of every relationship on the kept
+     paths, weighted by path score; `AUTHORED` uses the paper's first
+     chunk, which holds the author list. The top k chunks are the passages.
+  7. **Graph facts:** each relationship on the kept paths is listed for the
+     answer step with the passage numbers that state it, so the model can
+     connect papers while still citing passages.
 - **hybrid**: run vector and graph, merge with reciprocal rank fusion
   (`score = sum(1 / (60 + rank))`), keep the top k.
 - **auto**: the agent chooses (section 7).
@@ -592,8 +614,8 @@ openai:    { api_key_env: OPENAI_API_KEY }
   time each quote is matched (ignoring case and whitespace) against the
   current chunks, so the benchmark stays valid when chunking changes. Quotes
   that match no chunk are listed as warnings in the report.
-- A `gold_path` field (expected graph path) is added in M7 for graph
-  questions.
+- A `gold_path` field (expected graph path) for scoring graph paths is not
+  implemented yet; path quality is visible in each record's `graph_paths`.
 
 - Target 80 hand-checked questions, about 16 per type: `lookup`,
   `multi_hop`, `aggregation`, `comparison`, `unanswerable`.

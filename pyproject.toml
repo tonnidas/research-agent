@@ -19,6 +19,7 @@ dependencies = [
     "pymupdf>=1.24",
     "langchain-core>=1.0",
     "langchain-ollama>=1.0",
+    "pyvis>=0.3",
 ]
 
 [project.optional-dependencies]

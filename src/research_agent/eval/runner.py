@@ -23,7 +23,7 @@ from .judge import judge_answer
 from .metrics import mean, percentile, recall_at_k, reciprocal_rank
 from .report import render_report
 
-IMPLEMENTED_STRATEGIES = ("vector",)
+IMPLEMENTED_STRATEGIES = ("vector", "graph")
 RECALL_K = 5
 JUDGE_SAMPLE_SIZE = 20
 SEED = 0
@@ -56,6 +56,7 @@ def _evaluate_one(q: Question, strategy: str, chunks_by_paper, deps) -> dict:
         llm_id=deps["answer_id"],
         top_k=deps["top_k"],
         strategy=strategy,
+        cypher_llm=deps.get("cypher_llm"),
     )
     answer_seconds = time.perf_counter() - t0
     retrieved = [h.id for h in result.retrieved]
@@ -84,6 +85,7 @@ def _evaluate_one(q: Question, strategy: str, chunks_by_paper, deps) -> dict:
         "judge_error": None,
         "seconds": round(answer_seconds, 2),
         "tokens": usage.get("total_tokens"),
+        "graph_paths": result.graph_paths,
         "warnings": result.warnings,
     }
     if q.answerable and result.refused:
@@ -168,6 +170,7 @@ def run_eval(
     emb: Embedder,
     answer_llm: BaseChatModel,
     judge_llm: BaseChatModel | None,
+    cypher_llm: BaseChatModel | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
     gold_edges_path: Path | None = None,
     extraction_only: bool = False,
@@ -194,6 +197,7 @@ def run_eval(
         "answer_llm": answer_llm,
         "answer_id": model_id(config.models.answer),
         "judge_llm": judge_llm,
+        "cypher_llm": cypher_llm,
         "top_k": config.retrieval.top_k,
     }
     started = datetime.now(UTC)

@@ -202,7 +202,7 @@ def test_unimplemented_strategy_rejected(tmp_path):
         run_eval(
             ws,
             Config(),
-            strategies=["graph"],
+            strategies=["hybrid"],
             questions_path=tmp_path / "q.jsonl",
             sample=None,
             store=None,

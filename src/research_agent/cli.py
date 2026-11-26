@@ -247,8 +247,8 @@ def ask(
     trace: bool = typer.Option(False, "--trace", help="Print the retrieval trace."),
 ) -> None:
     """Answer one question and exit."""
-    if strategy in (Strategy.graph, Strategy.hybrid):
-        _not_implemented("graph retrieval is M7, hybrid is M8")
+    if strategy == Strategy.hybrid:
+        _not_implemented("hybrid retrieval is M8")
     ws = current_workspace()
     if not ws.is_initialized:
         console.print("Not initialized. Run init from this folder first.")
@@ -267,6 +267,7 @@ def ask(
                 llm_id=model_id(config.models.answer),
                 top_k=config.retrieval.top_k,
                 strategy=strategy.value,
+                cypher_llm=chat_model(config, "agent") if strategy == Strategy.graph else None,
             )
     except (StoreError, ModelError) as e:
         console.print(f"[red]{e}[/red]")
@@ -282,6 +283,11 @@ def ask(
 
 
 def _print_answer(result) -> None:
+    if result.graph_paths:
+        console.print("[bold]Graph path[/bold]")
+        for p in result.graph_paths:
+            console.print(f"  {p}", markup=False, highlight=False)
+        console.print()
     if result.refused:
         console.print("[yellow]The corpus does not support an answer.[/yellow]")
         if result.retrieved:
@@ -310,11 +316,59 @@ def _print_answer(result) -> None:
 @app.command()
 def explore(
     entity: str = typer.Argument(..., help="Entity name or alias."),
-    hops: int = typer.Option(1, "--hops", min=1),
+    hops: int = typer.Option(1, "--hops", min=1, max=3),
     html: Path | None = typer.Option(None, "--html", help="Write an interactive graph view."),
 ) -> None:
     """Show an entity and its neighborhood."""
-    _not_implemented("M7")
+    from .explore import find_entity, grouped, neighborhood, write_html
+
+    ws = current_workspace()
+    if not ws.is_initialized:
+        console.print("Not initialized. Run init from this folder first.")
+        raise typer.Exit(code=1)
+    config = _load_workspace_config(ws)
+    try:
+        with GraphStore.connect(config) as store:
+            found, others = find_entity(store.entity_catalog(), entity)
+            if found is None:
+                console.print(f"No entity named '{escape(entity)}'.")
+                if others:
+                    console.print(
+                        "Did you mean: "
+                        + ", ".join(f"{escape(o['name'])} ({o['label']})" for o in others)
+                    )
+                raise typer.Exit(code=1)
+            nb = neighborhood(store, found, hops)
+    except StoreError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from e
+
+    c = nb.center
+    console.print(f"[bold]{escape(c['name'])}[/bold] ({c['label']}, id {escape(c['id'])})")
+    aliases = [a for a in (found.get("aliases") or []) if a != c["name"]]
+    if aliases:
+        console.print("Aliases: " + escape(", ".join(aliases)))
+    if others:
+        console.print(
+            "[dim]Also named this: "
+            + escape(", ".join(f"{o['name']} ({o['label']})" for o in others))
+            + "[/dim]"
+        )
+    for direction, items in grouped(nb).items():
+        console.print(f"\n[bold]{escape(direction)}[/bold] ({len(items)})")
+        for node, edge in items:
+            chunks = f" [dim]({', '.join(edge.chunk_ids[:3])})[/dim]" if edge.chunk_ids else ""
+            console.print(f"  {node['label']}: {escape(node['name'])}{chunks}", highlight=False)
+            if edge.evidence:
+                console.print(
+                    f'      "{edge.evidence}"', style="dim", markup=False, highlight=False
+                )
+    console.print(
+        f"\n{len(nb.nodes)} nodes and {len(nb.edges)} relationships within {hops} hop(s)."
+    )
+    if html:
+        write_html(nb, html)
+        console.print(f"Wrote {html}")
 
 
 @app.command("eval")
@@ -336,7 +390,7 @@ def eval_cmd(
     if pending:
         console.print(
             f"[yellow]Not implemented yet: {', '.join(pending)}.[/yellow] "
-            f"Available: {', '.join(IMPLEMENTED_STRATEGIES)} (graph M7, hybrid M8, auto M9)."
+            f"Available: {', '.join(IMPLEMENTED_STRATEGIES)} (hybrid M8, auto M9)."
         )
         raise typer.Exit(code=2)
     ws = current_workspace()
@@ -361,6 +415,7 @@ def eval_cmd(
                     emb=embedder(config),
                     answer_llm=None if extraction_only else chat_model(config, "answer"),
                     judge_llm=None if extraction_only else chat_model(config, "judge"),
+                    cypher_llm=chat_model(config, "agent") if "graph" in chosen else None,
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),
                     extraction_only=extraction_only,
                 )
