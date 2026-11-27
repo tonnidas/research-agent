@@ -7,10 +7,13 @@ drive the API (DNS rebinding, cross-site form posts).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
+import threading
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -20,21 +23,18 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from ..answer import ask
-from ..chat import rewrite_question
 from ..config import Config
 from ..db import GraphStore, StoreError
 from ..doctor import run_checks
 from ..explore import find_entity, neighborhood
-from ..models import ModelError, chat_model, embedder, model_id
+from ..models import ModelError, chat_model, model_id
 from ..pipeline.run import BuildError, paper_statuses
 from ..pipeline.run import sync as run_sync
-from ..retrieval.search import Search
 from ..workspace import Workspace
 from .jobs import JobBusy, Jobs
 from .schemas import (
-    AskRequest,
-    AskResponse,
+    ChatRequest,
+    ChatResponse,
     CheckOut,
     DocumentOut,
     EntityOut,
@@ -85,35 +85,44 @@ class Services:
     ws: Workspace
     config: Config
     store: GraphStore | None = None
-    emb: object | None = None
-    answer_llm: object | None = None
-    agent_llm: object | None = None
-    search: Search | None = None
+    # The chat agent (agent_tools.SyncAgent): anything with ask(message, thread_id).
+    agent: object | None = None
     checks: Callable[[Config], list] = run_checks
     sync: Callable[..., object] = run_sync
     jobs: Jobs = field(default_factory=Jobs)
+    # The agent runs on its own event loop, one turn at a time.
+    agent_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def get_store(self) -> GraphStore:
         if self.store is None:
             self.store = GraphStore.connect(self.config)
         return self.store
 
-    def models(self):
-        if self.emb is None:
-            self.emb = embedder(self.config)
-        if self.answer_llm is None:
-            self.answer_llm = chat_model(self.config, "answer")
-        if self.agent_llm is None:
-            self.agent_llm = chat_model(self.config, "agent")
-        if self.search is None:
-            self.search = Search.from_config(self.config)
-        return self.emb, self.answer_llm, self.agent_llm, self.search
+    def get_agent(self):
+        """agent_tools with the MCP server in this process; one thread per session."""
+        if self.agent is None:
+            from ..agent_tools import SyncAgent
+
+            llm = chat_model(self.config, "agent")
+            self.agent = SyncAgent(
+                self.config, llm, model_id(self.config.models.agent), transport="memory"
+            )
+        return self.agent
 
 
 def create_app(services: Services) -> FastAPI:
-    app = FastAPI(title="research_agent", version="0.1")
-    app.add_middleware(LocalOnly)
     s = services
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        yield
+        close = getattr(s.agent, "close", None)
+        if close is not None:
+            # SyncAgent runs its own event loop, which cannot run inside this one.
+            await asyncio.to_thread(close)
+
+    app = FastAPI(title="research_agent", version="0.1", lifespan=lifespan)
+    app.add_middleware(LocalOnly)
 
     def store() -> GraphStore:
         try:
@@ -170,30 +179,18 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, "no such job")
         return found
 
-    @app.post("/ask", response_model=AskResponse)
-    def ask_route(body: AskRequest) -> AskResponse:
-        st = store()
+    @app.post("/chat", response_model=ChatResponse)
+    def chat(body: ChatRequest) -> ChatResponse:
+        """One chat turn with agent_tools. Sessions live in memory until the API stops."""
+        from ..agent_tools import new_thread
+
+        session_id = body.session_id or new_thread()
         try:
-            emb, answer_llm, agent_llm, search = s.models()
-            history = [(h.question, h.answer) for h in body.history]
-            standalone = rewrite_question(agent_llm, history, body.question)
-            result = ask(
-                standalone,
-                store=st,
-                emb=emb,
-                llm=answer_llm,
-                llm_id=model_id(s.config.models.answer),
-                top_k=s.config.retrieval.top_k,
-                strategy=body.strategy,
-                agent_llm=agent_llm,
-                search=search,
-            )
+            with s.agent_lock:
+                result = s.get_agent().ask(body.message, session_id)
         except (StoreError, ModelError) as e:
             raise HTTPException(503, str(e)) from e
-        result.trace["rewrite"] = {"original": body.question, "standalone": standalone}
-        data = result.to_dict()
-        data["question"] = body.question
-        return AskResponse(standalone=standalone, **data)
+        return ChatResponse(session_id=session_id, **result.to_dict())
 
     @app.get("/entities/search", response_model=EntitySearchOut)
     def entity_search(q: str = Query(min_length=1, max_length=200)) -> EntitySearchOut:

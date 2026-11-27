@@ -12,7 +12,6 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from .answer import ask as answer_question
 from .config import ConfigError, load_config
 from .db import GraphStore, StoreError
 from .doctor import check_config, check_data, run_checks
@@ -43,13 +42,6 @@ console = Console()
 
 
 API_HOST = "127.0.0.1"
-
-
-class Strategy(StrEnum):
-    vector = "vector"
-    graph = "graph"
-    hybrid = "hybrid"
-    agent_pipeline = "agent_pipeline"
 
 
 class ExportFormat(StrEnum):
@@ -349,54 +341,7 @@ def chat() -> None:
                 console.print(f"Unknown command {name}. /help lists commands.")
 
 
-@app.command()
-def ask(
-    question: str = typer.Argument(..., help="The question to answer."),
-    strategy: Strategy = typer.Option(Strategy.agent_pipeline, "--strategy"),
-    as_json: bool = typer.Option(False, "--json", help="Print the full structured result."),
-    trace: bool = typer.Option(False, "--trace", help="Print the retrieval trace."),
-) -> None:
-    """Answer one question and exit."""
-    ws = current_workspace()
-    config = _load_workspace_config(ws)
-    _preflight(ws, config)
-    try:
-        with GraphStore.connect(config) as store, console.status("Thinking..."):
-            if store.embedding_meta() is None:
-                console.print("No embeddings yet. Run init first.")
-                raise typer.Exit(code=1)
-            result = answer_question(
-                question,
-                store=store,
-                emb=embedder(config),
-                llm=chat_model(config, "answer"),
-                llm_id=model_id(config.models.answer),
-                top_k=config.retrieval.top_k,
-                strategy=strategy.value,
-                agent_llm=chat_model(config, "agent")
-                if strategy in (Strategy.graph, Strategy.hybrid, Strategy.agent_pipeline)
-                else None,
-                search=Search.from_config(config),
-            )
-    except (StoreError, ModelError) as e:
-        console.print(f"[red]{e}[/red]")
-        raise typer.Exit(code=1) from e
-
-    if as_json:
-        console.print_json(json.dumps(result.to_dict()))
-        return
-    _print_answer(result)
-    if trace:
-        console.print("\n[bold]Trace[/bold]")
-        console.print_json(json.dumps(result.trace))
-
-
 def _print_answer(result) -> None:
-    if result.graph_paths:
-        console.print("[bold]Graph path[/bold]")
-        for p in result.graph_paths:
-            console.print(f"  {p}", markup=False, highlight=False)
-        console.print()
     if result.refused:
         console.print("[yellow]The corpus does not support an answer.[/yellow]")
         if result.retrieved:

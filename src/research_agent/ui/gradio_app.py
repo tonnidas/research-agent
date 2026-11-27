@@ -8,8 +8,6 @@ import gradio as gr
 
 from research_agent.ui.client import ApiClient, ApiError
 
-STRATEGIES = ["agent_pipeline", "hybrid", "vector", "graph"]
-
 
 def format_answer(answer: dict) -> str:
     """Markdown for one answer: text, or the refusal, then numbered sources."""
@@ -17,8 +15,6 @@ def format_answer(answer: dict) -> str:
         text = "_The corpus does not support an answer._"
     else:
         text = answer["answer"]
-    if answer["standalone"] != answer["question"]:
-        text = f"_Searched for: {answer['standalone']}_\n\n{text}"
     sources = [
         f"[{c['number']}] {c['paper_title']} | {c['section_title']} | {c['pages']}"
         for c in answer["citations"]
@@ -28,49 +24,43 @@ def format_answer(answer: dict) -> str:
     return text
 
 
-def respond(api: ApiClient, message: str, chat: list[dict], turns: list[dict], strategy: str):
-    """One chat turn. chat holds what is shown; turns holds standalone Q&A for rewriting."""
+def respond(api: ApiClient, message: str, chat: list[dict], session_id: str | None):
+    """One chat turn. chat holds what is shown; the API keeps the conversation by session_id."""
     message = (message or "").strip()
     if not message:
-        return "", chat, turns, "{}"
+        return "", chat, session_id, "{}"
     try:
-        answer = api.ask(message, strategy, turns)
+        answer = api.chat(message, session_id)
     except ApiError as e:
-        return (
-            "",
-            chat
-            + [
-                {"role": "user", "content": message},
-                {"role": "assistant", "content": f"Error: {e}"},
-            ],
-            turns,
-            "{}",
-        )
+        reply = f"Error: {e}"
+        trace = "{}"
+    else:
+        session_id = answer["session_id"]
+        reply = format_answer(answer)
+        trace = json.dumps(answer["trace"], indent=2)
     chat = chat + [
         {"role": "user", "content": message},
-        {"role": "assistant", "content": format_answer(answer)},
+        {"role": "assistant", "content": reply},
     ]
-    turns = turns + [{"question": answer["standalone"], "answer": answer["answer"]}]
-    return "", chat, turns, json.dumps(answer["trace"], indent=2)
+    return "", chat, session_id, trace
 
 
 def build(api: ApiClient) -> gr.Blocks:
     with gr.Blocks(title="research_agent", analytics_enabled=False) as demo:
         gr.Markdown("## research_agent\nAsk about the papers in the corpus. Answers cite passages.")
-        strategy = gr.Dropdown(STRATEGIES, value="agent_pipeline", label="Strategy")
         chatbot = gr.Chatbot(height=500)
         box = gr.Textbox(placeholder="Ask a question", label="Question")
-        turns = gr.State([])
+        session = gr.State(None)
         with gr.Accordion("Trace of the last answer", open=False):
             trace = gr.Code(language="json", value="{}")
         clear = gr.Button("New conversation")
 
         box.submit(
-            lambda m, c, t, s: respond(api, m, c, t, s),
-            [box, chatbot, turns, strategy],
-            [box, chatbot, turns, trace],
+            lambda m, c, sid: respond(api, m, c, sid),
+            [box, chatbot, session],
+            [box, chatbot, session, trace],
         )
-        clear.click(lambda: ([], [], "{}"), None, [chatbot, turns, trace])
+        clear.click(lambda: ([], None, "{}"), None, [chatbot, session, trace])
     return demo
 
 

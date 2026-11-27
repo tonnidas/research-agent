@@ -102,7 +102,6 @@ Put PDFs in `data/corpus/`, then:
 
 ```bash
 python research_agent.py init                  # build the graph and index
-python research_agent.py ask "How do GRACE and GCA generate graph views?"
 python research_agent.py chat                  # chat with the agent, /help for commands
 ```
 
@@ -111,7 +110,6 @@ python research_agent.py chat                  # chat with the agent, /help for 
 | `init` | Build or resume the pipeline for `data/corpus/`. |
 | `sync` | Apply added, changed, or removed PDFs. |
 | `status` | Per-paper build status and counts. |
-| `ask "<question>"` | One answer; `--strategy`, `--json`, `--trace`. |
 | `chat` | Multi-turn chat; the agent calls the MCP tools as needed. |
 | `explore "<entity>"` | An entity's neighbors; `--html` for a graph view. |
 | `eval` | Run the benchmark in `data/eval/` and write a report. |

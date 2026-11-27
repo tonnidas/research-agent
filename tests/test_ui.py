@@ -65,16 +65,21 @@ def test_library_page_lists_papers_and_starts_sync(api):
     assert "job" in at.session_state
 
 
-def test_ask_page_shows_answer_citations_and_keeps_history(api):
+def test_chat_page_shows_answer_citations_and_keeps_the_session(api):
     at = app_with(api)
-    at.sidebar.radio[0].set_value("Ask").run()
-    at.selectbox[0].set_value("vector")
-    at.text_input[0].input("Which datasets does GRACE use?")
-    next(b for b in at.button if b.label == "Ask").click().run()
+    at.sidebar.radio[0].set_value("Chat").run()
+    at.chat_input[0].set_value("Which datasets does GRACE use?").run()
     assert not at.exception
     assert any("GRACE uses Cora" in m.value for m in at.markdown)
     assert any(e.label.startswith("[1] Title") for e in at.expander)
-    assert at.session_state["history"][0]["answer"] == "GRACE uses Cora [1]."
+    sid = at.session_state["session_id"]
+    at.chat_input[0].set_value("And GCA?").run()
+    assert not at.exception
+    assert at.session_state["session_id"] == sid
+    assert [t["message"] for t in at.session_state["turns"]] == [
+        "Which datasets does GRACE use?",
+        "And GCA?",
+    ]
 
 
 def test_explore_page_finds_entity_and_reads_evidence(api):
@@ -93,15 +98,12 @@ def test_evaluation_page_shows_runs(api):
     assert at.selectbox[0].value.startswith("20261126T074227Z")
 
 
-def test_gradio_turn_keeps_standalone_history(api):
-    box, chat, turns, trace = gradio_app.respond(
-        api, "Which datasets does GRACE use?", [], [], "vector"
-    )
+def test_gradio_turn_keeps_the_session(api):
+    box, chat, sid, trace = gradio_app.respond(api, "Which datasets does GRACE use?", [], None)
     assert box == ""
     assert chat[1]["role"] == "assistant" and "GRACE uses Cora [1]." in chat[1]["content"]
     assert "**Sources**" in chat[1]["content"]
-    assert turns == [
-        {"question": "Which datasets does GRACE use?", "answer": "GRACE uses Cora [1]."}
-    ]
-    assert json.loads(trace)["retrieval"]["strategy"] == "vector"
+    assert json.loads(trace)["retrieval"]["strategy"] == "agent_tools"
+    _, chat, again, _ = gradio_app.respond(api, "And GCA?", chat, sid)
+    assert again == sid and len(chat) == 4
     gradio_app.build(api)  # the Blocks layout builds without launching

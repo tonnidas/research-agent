@@ -46,8 +46,8 @@ root. Models are the ones in the current `config.yaml`.
 
 ## Preflight
 
-Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
-`serve`, and `mcp` (not `status` or `ui`), before any other work.
+Runs at the start of `init`, `sync`, `chat`, `explore`, `eval`, `serve`,
+and `mcp` (not `status` or `ui`), before any other work.
 
 1. **Data:** `data/` must exist. If not, the check fails with
    "Create it and add PDFs: `mkdir -p data/corpus`".
@@ -134,12 +134,13 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
    content hash).
 4. It prints the same report, plus the list of removed files.
 
-## Ask
+## Strategies (eval)
 
-1. The user runs `ask "<question>"`, optionally with `--strategy`, `--json`,
-   or `--trace`.
-2. The app connects to Neo4j and builds the model clients from `config.yaml`.
-3. **Retrieve,** depending on the strategy (default `agent_pipeline`):
+`eval` compares five strategies on the same questions. `agent_tools` is the
+Chat agent (Chat step 3). The other four (`vector`, `graph`, `hybrid`,
+`agent_pipeline`) run these steps:
+
+1. **Retrieve,** depending on the strategy:
    - **Passage search** (used by `vector`, `hybrid`, and `agent_pipeline`):
      - `nomic-embed-text` embeds the question.
      - The Neo4j vector index `chunk_embedding` returns the top 50 `Chunk`
@@ -166,10 +167,10 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
        refuses.
    - **Rerank:** Cohere Rerank 3.5 on Bedrock scores the question against up
      to 50 candidates and keeps the top 8.
-4. **Answer:** one LLM call (answer model: Claude Haiku) gets the 8 numbered
+2. **Answer:** one LLM call (answer model: Claude Haiku) gets the 8 numbered
    passages, the graph facts whose passages are among them, and the question.
    It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
-5. **Check:** the app removes citations outside the 8 passages and labels such
+3. **Check:** the app removes citations outside the 8 passages and labels such
    as `[Graph facts]`, warns about uncited sentences, and maps each [n] to its
    paper, section, pages, and chunk ID.
 6. It prints the graph paths, the answer, and the numbered sources, then
@@ -226,7 +227,8 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
 1. The user runs `eval`, optionally with `--strategies`, `--sample`, or
    `--resume <run-id>`.
 2. For each question in `data/eval/questions.jsonl` and each strategy, the app
-   runs Ask steps 3 to 5.
+   runs Strategies steps 1 to 3, or one Chat turn in a new session for
+   `agent_tools`.
 3. **Scoring:**
    - It matches each gold quote to `Chunk` IDs and computes R@5 and MRR on the
      retrieved passages.
@@ -249,17 +251,17 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
 3. **Library page:** upload PDFs (`POST /documents` writes to
    `data/corpus/`), click Sync (`POST /sync` runs the Sync steps as a
    background job), and click Refresh (`GET /jobs/{id}`) until it is done.
-4. **Ask page:** pick a strategy, type a question, and click Ask
-   (`POST /ask` with history). The API runs Chat steps 3 and 4. The page shows
-   the answer, citations, the subgraph (from `/entities/...` calls), and the
-   trace.
+4. **Chat page:** type a message (`POST /chat`; later turns send the
+   `session_id` from the first reply). The API runs Chat steps 3 and 4 with
+   the MCP server in the same process. Sessions last until the API stops.
+   The page shows the tool calls, the answer, citations, and the trace.
 5. **Explore page:** type an entity (`/entities/search`, then the
    neighborhood endpoint), see the graph, and read an edge's evidence
    (`/chunks/{id}`).
 6. **Evaluation page:** pick a run (`/eval/runs`) and see its tables and
    report.
 7. `ui --app gradio` instead opens a single chat page on 127.0.0.1:7860 that
-   uses `POST /ask` with history.
+   uses `POST /chat` the same way.
 
 ## MCP
 
@@ -270,10 +272,10 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
    itself; the server never answers. Every tool is read-only and returns JSON.
    The logic lives in `src/research_agent/tools.py`; `mcp_server.py` only
    registers it.
-   - `search_passages(query, k)`: Ask step 3's passage search (Neo4j vector
+   - `search_passages(query, k)`: Strategies step 1's passage search (Neo4j vector
      index + full-text BM25, merged by RRF), then Cohere rerank to `k`
      (max 20).
-   - `search_graph(question, k)`: Ask step 3's graph search with path
+   - `search_graph(question, k)`: Strategies step 1's graph search with path
      templates only, then rerank. If the question names no entity in the
      graph, it returns nothing with a note; there is no Text2Cypher inside the
      server.

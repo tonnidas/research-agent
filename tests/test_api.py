@@ -3,15 +3,14 @@ import threading
 import time
 
 import pytest
-from conftest import FakeLLM
 from fastapi.testclient import TestClient
 
+from research_agent.answer import AnswerResult, Citation
 from research_agent.api.app import Services, create_app
 from research_agent.config import Config
 from research_agent.db import ChunkHit
 from research_agent.doctor import CheckResult
 from research_agent.pipeline.run import BuildReport
-from research_agent.retrieval.search import Search
 from research_agent.workspace import Workspace
 
 LOCAL = "http://127.0.0.1:8000"
@@ -23,18 +22,8 @@ def hit(cid):
 
 
 class Store:
-    def __init__(self):
-        self.queries = []
-
     def graph_counts(self):
         return {"papers": 1, "chunks": 1}
-
-    def vector_search(self, vector, k):
-        return [hit("p1:1:0")]
-
-    def text_search(self, query, k):
-        self.queries.append(query)
-        return [hit("p1:1:0")]
 
     def chunks_by_ids(self, ids):
         return [hit(i) for i in ids if i == "p1:1:0"]
@@ -61,20 +50,20 @@ class Store:
         ]
 
 
-class Emb:
-    id = "fake/embedder"
+class Agent:
+    """Fake agent_tools: records each (message, thread) and answers with one citation."""
 
-    def embed_query(self, text):
-        return [0.0]
+    def __init__(self):
+        self.calls = []
 
-
-class Rewriter:
-    def with_structured_output(self, schema, method=None):
-        class Bound:
-            def invoke(self, messages):
-                return schema(question="Which datasets does GRACE use?")
-
-        return Bound()
+    def ask(self, message, thread_id):
+        self.calls.append((message, thread_id))
+        h = hit("p1:1:0")
+        cite = Citation(1, h.id, "p1", "Title", "Sec", "pp. 2-3", h.text)
+        trace = {"retrieval": {"strategy": "agent_tools", "tool_calls": []}}
+        return AnswerResult(
+            message, "agent_tools", "GRACE uses Cora [1].", False, [cite], [h], trace=trace
+        )
 
 
 @pytest.fixture
@@ -89,10 +78,7 @@ def ws(tmp_path):
 def services(ws, **kw):
     defaults = dict(
         store=Store(),
-        emb=Emb(),
-        answer_llm=FakeLLM("GRACE uses Cora [1]."),
-        agent_llm=Rewriter(),
-        search=Search(),
+        agent=Agent(),
         checks=lambda c: [CheckResult("Neo4j", "ok", "fake")],
         sync=lambda ws, config, on_file: BuildReport(files=0),
     )
@@ -177,24 +163,18 @@ def test_failed_sync_reports_the_error(ws):
     assert status["error"] == "RuntimeError: neo4j down"
 
 
-def test_ask_rewrites_follow_ups_and_matches_the_cli_json(ws):
-    store = Store()
-    c = client(services(ws, store=store))
-    body = c.post(
-        "/ask",
-        json={
-            "question": "Which datasets does it use?",
-            "strategy": "vector",
-            "history": [{"question": "What is GRACE?", "answer": "A contrastive method [1]."}],
-        },
-    ).json()
-    assert body["question"] == "Which datasets does it use?"
-    assert body["standalone"] == "Which datasets does GRACE use?"
-    assert store.queries == ["Which datasets does GRACE use?"]
-    assert body["citations"][0]["chunk_id"] == "p1:1:0"
-    assert body["trace"]["rewrite"]["original"] == "Which datasets does it use?"
-    assert c.post("/ask", json={"question": ""}).status_code == 422
-    assert c.post("/ask", json={"question": "x", "strategy": "lightrag"}).status_code == 422
+def test_chat_keeps_one_session_per_id(ws):
+    agent = Agent()
+    c = client(services(ws, agent=agent))
+    first = c.post("/chat", json={"message": "What is GRACE?"}).json()
+    sid = first["session_id"]
+    assert first["answer"] == "GRACE uses Cora [1]."
+    assert first["citations"][0]["chunk_id"] == "p1:1:0"
+    again = c.post("/chat", json={"message": "Which datasets?", "session_id": sid}).json()
+    assert again["session_id"] == sid
+    assert agent.calls == [("What is GRACE?", sid), ("Which datasets?", sid)]
+    assert c.post("/chat", json={"message": ""}).status_code == 422
+    assert c.post("/chat", json={"message": "x", "session_id": "../x"}).status_code == 422
 
 
 def test_entities_and_chunks(ws):

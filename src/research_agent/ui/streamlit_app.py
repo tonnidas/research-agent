@@ -1,4 +1,4 @@
-"""Streamlit app: Library, Ask, Explore, Evaluation. Every action is an API call.
+"""Streamlit app: Library, Chat, Explore, Evaluation. Every action is an API call.
 
 Run with `research_agent.py ui`, which binds Streamlit to 127.0.0.1.
 """
@@ -10,10 +10,8 @@ import json
 import streamlit as st
 import streamlit.components.v1 as components
 
-from research_agent.explore import Neighborhood, neighborhood_from_dict, to_html
+from research_agent.explore import neighborhood_from_dict, to_html
 from research_agent.ui.client import ApiClient, ApiError
-
-STRATEGIES = ["agent_pipeline", "hybrid", "vector", "graph"]
 
 
 def client() -> ApiClient:
@@ -21,28 +19,6 @@ def client() -> ApiClient:
     if "client" not in st.session_state:
         st.session_state["client"] = ApiClient()
     return st.session_state["client"]
-
-
-def answer_subgraph(api: ApiClient, answer: dict) -> Neighborhood | None:
-    """Edges around the answer's matched entities that its retrieved passages support."""
-    linked = answer["trace"].get("retrieval", {}).get("linked_entities", [])
-    used = {c["id"] for c in answer["retrieved"]}
-    merged = None
-    for item in linked:
-        label, _, name = item.partition(":")
-        found = api.search_entities(name)["match"]
-        if not found or found["label"] != label:
-            continue
-        nb = neighborhood_from_dict(api.neighborhood(found["id"], label))
-        if merged is None:
-            merged = Neighborhood(nb.center, {}, [])
-        merged.nodes.setdefault(nb.center["id"], nb.center)
-        for e in nb.edges:
-            if used & set(e.chunk_ids):
-                merged.nodes.setdefault(e.start, nb.nodes[e.start])
-                merged.nodes.setdefault(e.end, nb.nodes[e.end])
-                merged.edges.append(e)
-    return merged if merged and merged.edges else None
 
 
 def library(api: ApiClient) -> None:
@@ -100,29 +76,11 @@ def library(api: ApiClient) -> None:
     )
 
 
-def ask_page(api: ApiClient) -> None:
-    st.header("Ask")
-    history = st.session_state.setdefault("history", [])
-    strategy = st.selectbox("Strategy", STRATEGIES)
-    question = st.text_input("Question")
-    cols = st.columns(2)
-    if cols[1].button("New conversation"):
-        history.clear()
-        st.session_state.pop("answer", None)
-    if cols[0].button("Ask") and question.strip():
-        with st.spinner("Thinking..."):
-            try:
-                answer = api.ask(question.strip(), strategy, history)
-            except ApiError as e:
-                st.error(str(e))
-                return
-        st.session_state["answer"] = answer
-        history.append({"question": answer["standalone"], "answer": answer["answer"]})
-    answer = st.session_state.get("answer")
-    if not answer:
-        return
-    if answer["standalone"] != answer["question"]:
-        st.caption(f"Searched for: {answer['standalone']}")
+def show_answer(answer: dict) -> None:
+    """One agent reply: its tool calls, the answer or refusal, sources, and trace."""
+    for call in answer["trace"].get("retrieval", {}).get("tool_calls", []):
+        args = ", ".join(f"{k}={v!r}" for k, v in call["args"].items())
+        st.caption(f"{call['name']}({args})")
     if answer["refused"]:
         st.warning("The corpus does not support an answer.")
     else:
@@ -134,16 +92,36 @@ def ask_page(api: ApiClient) -> None:
         with st.expander(title):
             st.text(c["text"])
             st.caption(c["chunk_id"])
-    if answer["graph_paths"]:
-        with st.expander("Graph paths"):
-            for p in answer["graph_paths"]:
-                st.text(p)
-    nb = answer_subgraph(api, answer)
-    if nb is not None:
-        with st.expander(f"Subgraph used ({len(nb.edges)} edges)"):
-            components.html(to_html(nb), height=600, scrolling=True)
     with st.expander("Trace"):
         st.json(answer["trace"])
+
+
+def chat_page(api: ApiClient) -> None:
+    st.header("Chat")
+    turns = st.session_state.setdefault("turns", [])
+    if st.button("New conversation"):
+        turns.clear()
+        st.session_state.pop("session_id", None)
+    for t in turns:
+        with st.chat_message("user"):
+            st.markdown(t["message"])
+        with st.chat_message("assistant"):
+            show_answer(t["answer"])
+    message = st.chat_input("Ask about the papers")
+    if not message or not message.strip():
+        return
+    with st.chat_message("user"):
+        st.markdown(message)
+    with st.chat_message("assistant"):
+        with st.spinner("Thinking..."):
+            try:
+                answer = api.chat(message.strip(), st.session_state.get("session_id"))
+            except ApiError as e:
+                st.error(str(e))
+                return
+        st.session_state["session_id"] = answer["session_id"]
+        turns.append({"message": message.strip(), "answer": answer})
+        show_answer(answer)
 
 
 def explore_page(api: ApiClient) -> None:
@@ -217,7 +195,7 @@ def evaluation_page(api: ApiClient) -> None:
 
 PAGES = {
     "Library": library,
-    "Ask": ask_page,
+    "Chat": chat_page,
     "Explore": explore_page,
     "Evaluation": evaluation_page,
 }

@@ -28,7 +28,7 @@ class ApiClient:
     def __init__(self, base_url: str | None = None, http: httpx.Client | None = None):
         """http lets tests pass FastAPI's TestClient, which is an httpx.Client."""
         self.base_url = check_api_url(base_url or os.environ.get(API_ENV, DEFAULT_API))
-        # Answers can take a while (agent replans, reranking), so allow a long read.
+        # Agent turns make several tool and model calls, so allow a long read.
         timeout = httpx.Timeout(10, read=300)
         self.http = http or httpx.Client(base_url=self.base_url, timeout=timeout)
 
@@ -61,11 +61,10 @@ class ApiClient:
     def job(self, job_id: str) -> dict:
         return self._call("GET", f"/jobs/{job_id}")
 
-    def ask(
-        self, question: str, strategy: str = "agent_pipeline", history: list[dict] | None = None
-    ):
-        body = {"question": question, "strategy": strategy, "history": history or []}
-        return self._call("POST", "/ask", json=body)
+    def chat(self, message: str, session_id: str | None = None) -> dict:
+        """One chat turn. Omit session_id to start a session; the reply carries its id."""
+        body = {"message": message, "session_id": session_id}
+        return self._call("POST", "/chat", json=body)
 
     def search_entities(self, q: str) -> dict:
         return self._call("GET", "/entities/search", params={"q": q})

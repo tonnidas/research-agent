@@ -1,4 +1,4 @@
-"""Request and response bodies. AskResponse has the same fields as `ask --json`."""
+"""Request and response bodies."""
 
 from __future__ import annotations
 
@@ -6,18 +6,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Strategy = Literal["vector", "graph", "hybrid", "agent_pipeline"]
+SESSION_ID = r"^[A-Za-z0-9_-]{1,64}$"
 
 
-class HistoryTurn(BaseModel):
-    question: str = Field(max_length=2000)
-    answer: str = Field("", max_length=20000, description="Empty when the turn was refused.")
-
-
-class AskRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
-    strategy: Strategy = "agent_pipeline"
-    history: list[HistoryTurn] = Field(default_factory=list, max_length=20)
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    session_id: str | None = Field(
+        None, pattern=SESSION_ID, description="Omit to start a new session."
+    )
 
 
 class CitationOut(BaseModel):
@@ -42,17 +38,15 @@ class ChunkOut(BaseModel):
     score: float = 0.0
 
 
-class AskResponse(BaseModel):
+class ChatResponse(BaseModel):
+    session_id: str
     question: str
-    standalone: str
-    strategy: str
     answer: str
     refused: bool
     citations: list[CitationOut]
     retrieved: list[ChunkOut]
     warnings: list[str]
     trace: dict
-    graph_paths: list[str]
 
 
 class CheckOut(BaseModel):
