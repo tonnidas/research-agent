@@ -258,64 +258,45 @@ def _preflight(ws: Workspace, config, *, allow: tuple[str, ...] = (), stderr: bo
 
 
 @app.command()
-def chat(
-    strategy: Strategy = typer.Option(Strategy.agent_pipeline, "--strategy"),
-) -> None:
-    """Start an interactive session."""
-    from .chat import COMMANDS, ChatSession, answer_graph, parse_command
-    from .explore import write_html
+def chat() -> None:
+    """Chat with the agent: it decides when to search the papers (agent_tools)."""
+    from datetime import UTC, datetime
+
+    from .agent_tools import SyncAgent, new_thread
+    from .chat import COMMANDS, parse_command
 
     ws = current_workspace()
     config = _load_workspace_config(ws)
     _preflight(ws, config)
     try:
-        store = GraphStore.connect(config)
-    except StoreError as e:
+        llm = chat_model(config, "agent")
+    except ModelError as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=1) from e
-    try:
-        if store.embedding_meta() is None:
-            console.print("No embeddings yet. Run init first.")
-            raise typer.Exit(code=1)
-        emb = embedder(config)
-        answer_llm = chat_model(config, "answer")
-        agent_llm = chat_model(config, "agent")
-        search = Search.from_config(config)
-    except (StoreError, ModelError) as e:
-        store.close()
-        console.print(f"[red]{e}[/red]")
-        raise typer.Exit(code=1) from e
-    except typer.Exit:
-        store.close()
-        raise
 
-    def ask_fn(question: str, strat: str):
-        return answer_question(
-            question,
-            store=store,
-            emb=emb,
-            llm=answer_llm,
-            llm_id=model_id(config.models.answer),
-            top_k=config.retrieval.top_k,
-            strategy=strat,
-            agent_llm=agent_llm,
-            search=search,
-        )
+    turns: list[dict] = []
+    started = datetime.now(UTC)
+    thread = new_thread()
 
-    session = ChatSession(ask_fn, agent_llm, ws.sessions_dir, strategy.value)
-    console.print(f"Chat ({session.strategy}). Type a question, /help for commands.")
+    def save() -> None:
+        if not turns:
+            return
+        ws.sessions_dir.mkdir(parents=True, exist_ok=True)
+        path = ws.sessions_dir / f"{started.strftime('%Y%m%dT%H%M%SZ')}.json"
+        data = {"started_at": started.isoformat(timespec="seconds"), "turns": turns}
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+        console.print(f"Saved {path}")
 
-    def saved(path) -> None:
-        if path:
-            console.print(f"Saved {path}")
-
-    with store:
+    console.print("Starting the MCP server...")
+    with SyncAgent(config, llm, model_id(config.models.agent), transport="stdio") as agent:
+        console.print("Chat with the agent. Type a question, /help for commands.")
+        last = None
         while True:
             try:
                 line = console.input("[bold]> [/bold]")
             except (EOFError, KeyboardInterrupt):
                 console.print()
-                saved(session.save())
+                save()
                 return
             if not line.strip():
                 continue
@@ -323,58 +304,47 @@ def chat(
             if cmd is None:
                 try:
                     with console.status("Thinking..."):
-                        turn = session.ask_question(line.strip())
-                except (StoreError, ModelError, ValueError) as e:
-                    console.print(f"[red]{e}[/red]")
+                        last = agent.ask(line.strip(), thread)
+                except Exception as e:  # a model or MCP failure ends the turn, not the chat
+                    console.print(f"[red]{type(e).__name__}: {e}[/red]")
                     continue
-                if turn.standalone != turn.question:
-                    console.print(f"[dim]Searching for: {turn.standalone}[/dim]", markup=True)
-                _print_answer(turn.result)
+                for call in last.trace["retrieval"]["tool_calls"]:
+                    args = ", ".join(f"{k}={v!r}" for k, v in call["args"].items())
+                    note = f" error: {call['error']}" if "error" in call else ""
+                    console.print(f"[dim]- {call['name']}({args}){note}[/dim]", highlight=False)
+                _print_answer(last)
+                turns.append({"question": line.strip(), **last.to_dict()})
                 continue
-            name, arg = cmd
-            last = session.last
+            name, _ = cmd
             if name == "/exit":
-                saved(session.save())
+                save()
                 return
             if name == "/help":
                 for text in COMMANDS.values():
                     console.print(text, markup=False)
-            elif name == "/strategy":
-                if arg not in {s.value for s in Strategy}:
-                    console.print(f"Strategies: {', '.join(s.value for s in Strategy)}")
-                else:
-                    session.strategy = arg
-                    console.print(f"Strategy: {arg}")
             elif name == "/new":
-                saved(session.new())
+                save()
+                turns, started, thread, last = [], datetime.now(UTC), new_thread(), None
                 console.print("New session.")
             elif name == "/save":
-                if session.turns:
-                    saved(session.save())
+                if turns:
+                    save()
                 else:
                     console.print("Nothing to save.")
             elif last is None:
                 console.print("Ask a question first.")
             elif name == "/why":
-                console.print_json(json.dumps(last.result.trace))
+                console.print_json(json.dumps(last.trace))
             elif name == "/sources":
-                if not last.result.citations:
+                if not last.citations:
                     console.print("The last answer cites no passages.")
-                for c in last.result.citations:
+                for c in last.citations:
                     console.print(
                         f"[bold]{escape(f'[{c.number}]')}[/bold] {escape(c.paper_title)} | "
                         f"{escape(c.section_title)} | {c.pages} [dim]({c.chunk_id})[/dim]"
                     )
                     console.print(c.text, markup=False, highlight=False)
                     console.print()
-            elif name == "/graph":
-                nb = answer_graph(store, last)
-                if nb is None:
-                    console.print("The last answer used no graph edges.")
-                else:
-                    path = Path(arg) if arg else ws.data_dir / "last_answer_graph.html"
-                    write_html(nb, path)
-                    console.print(f"Wrote {path} ({len(nb.edges)} edges)")
             else:
                 console.print(f"Unknown command {name}. /help lists commands.")
 
@@ -554,7 +524,7 @@ def eval_cmd(
                     answer_llm=None if extraction_only else chat_model(config, "answer"),
                     judge_llm=None if extraction_only else chat_model(config, "judge"),
                     agent_llm=chat_model(config, "agent")
-                    if {"graph", "hybrid", "agent_pipeline"} & set(chosen)
+                    if {"graph", "hybrid", "agent_pipeline", "agent_tools"} & set(chosen)
                     else None,
                     search=None if extraction_only else Search.from_config(config),
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),

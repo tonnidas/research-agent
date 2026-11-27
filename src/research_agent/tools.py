@@ -7,6 +7,7 @@ Every function returns plain JSON-ready dicts.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .db import ChunkHit, GraphStore, to_jsonable
@@ -19,6 +20,16 @@ from .retrieval.search import Search
 
 MAX_K = 20
 MAX_ROWS = 50
+
+# Links between passages and the graph; not in the relationship patterns of schema_summary.
+STRUCTURAL = [
+    "(:Chunk)-[:PART_OF]->(:Paper)",
+    "(:Chunk)-[:NEXT]->(:Chunk)",
+    "(:Method|Dataset|Problem|Concept)-[:MENTIONED_IN]->(:Chunk)",
+]
+_REL_TYPES = re.compile(r"\[[^\]]*?:\s*([A-Za-z_][A-Za-z0-9_|:\s]*)")
+_LABELS = re.compile(r"\(\s*\w*\s*:\s*([A-Za-z_][A-Za-z0-9_|:]*)")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # Properties the agent can use when writing Cypher (see graph_schema).
 PROPERTIES = {
@@ -47,7 +58,10 @@ def passage(h: ChunkHit) -> dict:
         "paper_id": h.paper_id,
         "paper_title": h.paper_title,
         "section": h.section_title,
+        "section_kind": h.section_kind,
         "pages": pages(h),
+        "page_start": h.page_start,
+        "page_end": h.page_end,
         "text": h.text,
         "score": round(h.score, 4),
     }
@@ -81,9 +95,21 @@ def search_graph(c: Corpus, question: str, k: int = 8) -> dict:
     return out
 
 
+def _schema_names(c: Corpus) -> tuple[set[str], set[str]]:
+    """Node labels and relationship types that exist (live schema plus structural links)."""
+    labels, types = {"Chunk"}, {"PART_OF", "NEXT", "MENTIONED_IN"}
+    for line in c.store.schema_summary().splitlines():
+        m = re.fullmatch(r"\(:(\w+)\)-\[:(\w+)\]->\(:(\w+)\)", line.strip())
+        if m:
+            labels |= {m[1], m[3]}
+            types.add(m[2])
+    labels |= {"Method", "Dataset", "Problem", "Concept"}
+    return labels, types
+
+
 def graph_schema(c: Corpus) -> dict:
     return {
-        "patterns": c.store.schema_summary().splitlines(),
+        "patterns": c.store.schema_summary().splitlines() + STRUCTURAL,
         "properties": PROPERTIES,
         "rules": [
             "Read-only: MATCH, OPTIONAL MATCH, WHERE, WITH, RETURN, ORDER BY, LIMIT.",
@@ -96,6 +122,15 @@ def graph_schema(c: Corpus) -> dict:
 
 def run_cypher(c: Corpus, cypher: str) -> dict:
     query = safe_cypher(cypher)  # raises ValueError on anything but one read query
+    labels, types = _schema_names(c)
+    used_types = {n for g in _REL_TYPES.findall(query) for n in _NAME.findall(g)}
+    used_labels = {n for g in _LABELS.findall(query) for n in _NAME.findall(g)}
+    if used_types - types or used_labels - labels:
+        raise ValueError(
+            f"unknown relationship types {sorted(used_types - types)} or labels "
+            f"{sorted(used_labels - labels)}; valid types: {sorted(types)}; "
+            f"valid labels: {sorted(labels)}"
+        )
     records = c.store.run_read_only(query)
     rows = [{k: to_jsonable(v) for k, v in r.items()} for r in records[:MAX_ROWS]]
     return {"cypher": query, "rows": rows, "count": len(rows)}

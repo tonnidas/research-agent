@@ -77,9 +77,20 @@ def test_run_cypher_is_read_only_and_returns_rows(corpus):
             tools.run_cypher(corpus, bad)
 
 
+def test_run_cypher_rejects_unknown_types_and_labels(corpus):
+    with pytest.raises(ValueError, match=r"EVALUATES_ON.*valid types"):
+        tools.run_cypher(corpus, "MATCH (p:Paper)-[:EVALUATES_ON]->(d:Dataset) RETURN p")
+    with pytest.raises(ValueError, match="Datasets"):
+        tools.run_cypher(corpus, "MATCH (d:Datasets) RETURN d")
+    ok = "MATCH p = (:Paper)-[r:EVALUATED_ON*1..2]->(d:Dataset {name: 'Cora'}) RETURN p"
+    assert tools.run_cypher(corpus, ok)["count"] == 1
+    assert tools.run_cypher(corpus, "MATCH (c:Chunk)-[:PART_OF]->(:Paper) RETURN c")["count"] == 1
+
+
 def test_graph_schema_lists_patterns_and_properties(corpus):
     out = tools.graph_schema(corpus)
-    assert out["patterns"] == ["(:Paper)-[:EVALUATED_ON]->(:Dataset)"]
+    assert out["patterns"][0] == "(:Paper)-[:EVALUATED_ON]->(:Dataset)"
+    assert "(:Chunk)-[:PART_OF]->(:Paper)" in out["patterns"]
     assert "source_chunk_ids" in out["properties"]["extracted relationships"]
 
 

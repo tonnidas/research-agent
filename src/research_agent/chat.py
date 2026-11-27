@@ -20,10 +20,8 @@ REWRITE_TURNS = 3
 REWRITE_ANSWER_CHARS = 600
 
 COMMANDS = {
-    "/strategy": "/strategy <name>  switch retrieval: vector, graph, hybrid, agent_pipeline",
-    "/why": "/why  show the last answer's trace",
+    "/why": "/why  show the last answer's trace (tool calls, tokens)",
     "/sources": "/sources  print the full text of every cited passage",
-    "/graph": "/graph [file]  export the graph used by the last answer to HTML",
     "/new": "/new  save this session and start a fresh one",
     "/save": "/save  save the transcript",
     "/exit": "/exit  save and quit",
