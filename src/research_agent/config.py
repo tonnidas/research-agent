@@ -172,7 +172,3 @@ def load_config(path: Path | None) -> Config:
         return Config.model_validate(data)
     except ValidationError as e:
         raise ConfigError(f"{path}: {e}") from e
-
-
-def write_default_config(path: Path) -> None:
-    path.write_text(yaml.safe_dump(Config().model_dump(), sort_keys=False))

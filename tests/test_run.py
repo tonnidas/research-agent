@@ -18,7 +18,8 @@ def ws(tmp_path):
     ws.corpus_dir.mkdir(parents=True)
     make_pdf(ws.corpus_dir / "2010.13902.pdf", paper_pages())
     make_pdf(ws.corpus_dir / "2006.04131.pdf", paper_pages())
-    ws.create()
+    ws.data_dir.mkdir(parents=True, exist_ok=True)
+    ws.ensure_subdirs()
     return ws
 
 

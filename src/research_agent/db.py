@@ -66,7 +66,7 @@ class GraphStore:
         s = config.neo4j
         password = os.environ.get(s.password_env)
         if not password:
-            raise StoreError(f"{s.password_env} is not set; run doctor")
+            raise StoreError(f"{s.password_env} is not set; add it to .env in the repo root")
         driver = GraphDatabase.driver(
             s.uri,
             auth=(s.user, password),
@@ -78,7 +78,9 @@ class GraphStore:
             driver.verify_connectivity()
         except (ServiceUnavailable, AuthError) as e:
             driver.close()
-            raise StoreError(f"cannot connect to Neo4j at {s.uri}: {e}; run doctor") from e
+            raise StoreError(
+                f"cannot connect to Neo4j at {s.uri}: {e}; start it with docker compose up -d"
+            ) from e
         return cls(driver, s.database)
 
     def close(self) -> None:

@@ -22,6 +22,7 @@ research_agent/
 ├── config.yaml            # models, retrieval, and Neo4j settings
 ├── .env                   # NEO4J_PASSWORD and API keys (not in git)
 ├── docker-compose.yml     # Neo4j
+├── FLOW.md              # step-by-step flow of every command
 ├── src/research_agent/
 │   ├── cli.py             # every command
 │   ├── pipeline/          # parse, chunk, embed, metadata, extract, resolve
@@ -73,21 +74,25 @@ research_agent/
 
    Run `chmod 600 .env` so only you can read it.
 
-4. Start Neo4j (published on `127.0.0.1` only, data in `data/neo4j/`):
+4. Review `config.yaml`: the models per role, the retrieval settings, and
+   the Bedrock region. It uses Amazon Bedrock (Claude Haiku answers, Claude
+   Sonnet judges, Cohere Rerank in `us-west-2`), which needs AWS credentials.
+   To run fully local, set each model to `provider: ollama` and remove the
+   reranker. Every setting is listed in [FLOW.md](FLOW.md#setup-once).
+
+5. Create the data folder (`data/` is not in git) and start Neo4j
+   (published on `127.0.0.1` only, data in `data/neo4j/`):
 
    ```bash
+   mkdir -p data/corpus
    docker compose up -d
    ```
 
-5. Check the setup:
-
-   ```bash
-   python research_agent.py doctor
-   ```
-
-`config.yaml` uses Amazon Bedrock (Claude Haiku answers, Claude Sonnet judges,
-Cohere Rerank in `us-west-2`), which needs AWS credentials. To run fully
-local, set each model to `provider: ollama` and remove the reranker.
+There is no separate check command. Every command first checks that
+`data/` and `config.yaml` exist, Neo4j is reachable with the password,
+Ollama has the models, API keys are set, and the vector index matches the
+embedding model. It prints one `Checks: ...` line, or a table with how to fix
+each failure and stops. Details: [FLOW.md](FLOW.md#preflight).
 
 ## Run
 
@@ -104,7 +109,6 @@ python research_agent.py chat                  # multi-turn, /help for commands
 | `init` | Build or resume the pipeline for `data/corpus/`. |
 | `sync` | Apply added, changed, or removed PDFs. |
 | `status` | Per-paper build status and counts. |
-| `doctor` | Check Neo4j, Ollama, models, and keys. |
 | `ask "<question>"` | One answer; `--strategy`, `--json`, `--trace`. |
 | `chat` | Multi-turn chat with citations and `/why` traces. |
 | `explore "<entity>"` | An entity's neighbors; `--html` for a graph view. |
@@ -148,7 +152,8 @@ Open <http://127.0.0.1:7474> (user `neo4j`, password from `.env`):
 MATCH (a:Paper)-[c:CITES]->(b:Paper) RETURN a.title, b.title
 ```
 
-Design details: [spec.md](spec.md).
+Step-by-step flow of every command: [FLOW.md](FLOW.md). Design details:
+[spec.md](spec.md).
 
 ## Tests
 

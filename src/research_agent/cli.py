@@ -15,7 +15,7 @@ from rich.table import Table
 from .answer import ask as answer_question
 from .config import ConfigError, load_config
 from .db import GraphStore, StoreError
-from .doctor import run_checks
+from .doctor import check_config, check_data, run_checks
 from .eval.dataset import DatasetError
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .models import ModelError, chat_model, embedder, model_id
@@ -97,9 +97,8 @@ def init(
         choices = ", ".join(STAGES + CORPUS_STAGES)
         console.print(f"[red]Unknown stage '{stage}'.[/red] Choose from: {choices}.")
         raise typer.Exit(code=1)
-    if ws.create():
-        console.print(f"Created {ws.config_path}")
     config = _load_workspace_config(ws)
+    _preflight(ws, config, allow=("Embedding index",) if rebuild or stage == "embed" else ())
     if not ws.corpus_files():
         console.print(f"No PDFs in {ws.corpus_dir}. Add some and run init again.")
         return
@@ -128,10 +127,8 @@ def init(
 def sync() -> None:
     """Apply corpus changes since the last run."""
     ws = current_workspace()
-    if not ws.is_initialized:
-        console.print("Not initialized. Run init first.")
-        raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
+    _preflight(ws, config)
     try:
         with console.status("Syncing...") as spinner:
             report = run_sync(ws, config, on_file=lambda key: spinner.update(f"Building {key}"))
@@ -183,8 +180,10 @@ def _print_build_report(report) -> None:
 def status() -> None:
     """Show corpus, build, and chunk status."""
     ws = current_workspace()
-    if not ws.is_initialized:
-        console.print("Not initialized. Run init first.")
+    if not ws.data_dir.is_dir():
+        console.print(
+            f"No {ws.data_dir.name}/ folder. Create it and add PDFs: mkdir -p data/corpus"
+        )
         raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
     rows = paper_statuses(ws, config)
@@ -227,31 +226,35 @@ def status() -> None:
     console.print(table)
 
 
-@app.command()
-def doctor() -> None:
-    """Check Neo4j, Ollama, models, and API keys."""
-    ws = current_workspace()
-    config = _load_workspace_config(ws)
-    source = str(ws.config_path) if ws.is_initialized else "defaults (no config.yaml yet)"
-    console.print(f"Config: {source}")
+def _preflight(ws: Workspace, config, *, allow: tuple[str, ...] = (), stderr: bool = False) -> None:
+    """Check config, Neo4j, Ollama, keys, and the index before a command does any work.
 
-    results = run_checks(config)
+    On failure: print every check and how to fix it, and stop. allow names checks
+    whose failure the command itself fixes (init --stage embed re-embeds).
+    """
+    out = Console(stderr=True) if stderr else console
+    results = [
+        check_data(ws.data_dir),
+        check_config(ws.config_path, config),
+        *run_checks(config),
+    ]
+    failures = [r for r in results if not r.ok and r.name not in allow]
+    if not failures:
+        passed = ", ".join(f"{r.name} {r.status}" for r in results)
+        out.print(f"[dim]Checks: {passed}[/dim]", highlight=False)
+        ws.ensure_subdirs()
+        return
     table = Table(show_header=True, header_style="bold")
-    table.add_column("Check")
-    table.add_column("Status")
-    table.add_column("Detail")
+    for col in ("Check", "Status", "Detail"):
+        table.add_column(col)
     style = {"ok": "[green]ok[/green]", "fail": "[red]fail[/red]", "skip": "[dim]skip[/dim]"}
     for r in results:
         table.add_row(r.name, style[r.status], r.detail)
-    console.print(table)
-
-    failures = [r for r in results if not r.ok]
-    if failures:
-        console.print("\n[bold]How to fix:[/bold]")
-        for r in failures:
-            console.print(f"- {r.name}: {r.fix}")
-        raise typer.Exit(code=1)
-    console.print("\n[green]All checks passed.[/green]")
+    out.print(table)
+    out.print("[bold]How to fix:[/bold]")
+    for r in failures:
+        out.print(f"- {r.name}: {r.fix}")
+    raise typer.Exit(code=1)
 
 
 @app.command()
@@ -263,10 +266,8 @@ def chat(
     from .explore import write_html
 
     ws = current_workspace()
-    if not ws.is_initialized:
-        console.print("Not initialized. Run init first.")
-        raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
+    _preflight(ws, config)
     try:
         store = GraphStore.connect(config)
     except StoreError as e:
@@ -387,10 +388,8 @@ def ask(
 ) -> None:
     """Answer one question and exit."""
     ws = current_workspace()
-    if not ws.is_initialized:
-        console.print("Not initialized. Run init first.")
-        raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
+    _preflight(ws, config)
     try:
         with GraphStore.connect(config) as store, console.status("Thinking..."):
             if store.embedding_meta() is None:
@@ -463,10 +462,8 @@ def explore(
     from .explore import find_entity, grouped, neighborhood, write_html
 
     ws = current_workspace()
-    if not ws.is_initialized:
-        console.print("Not initialized. Run init first.")
-        raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
+    _preflight(ws, config)
     try:
         with GraphStore.connect(config) as store:
             found, others = find_entity(store.entity_catalog(), entity)
@@ -537,10 +534,8 @@ def eval_cmd(
         )
         raise typer.Exit(code=2)
     ws = current_workspace()
-    if not ws.is_initialized:
-        console.print("Not initialized. Run init first.")
-        raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
+    _preflight(ws, config)
     questions_path = questions or ws.data_dir / "eval" / "questions.jsonl"
     try:
         with GraphStore.connect(config) as store:
@@ -638,10 +633,8 @@ def serve(port: int = typer.Option(8000, "--port", min=1, max=65535)) -> None:
     from .api.app import Services, create_app
 
     ws = current_workspace()
-    if not ws.is_initialized:
-        console.print("Not initialized. Run init first.")
-        raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
+    _preflight(ws, config)
     # Loopback only, with no option to widen it: the API has no login (spec 2.4).
     console.print(f"API docs: http://{API_HOST}:{port}/docs")
     uvicorn.run(create_app(Services(ws, config)), host=API_HOST, port=port, log_level="info")
@@ -660,10 +653,8 @@ def mcp() -> None:
     # stdout carries the MCP protocol; anything else printed there breaks the client.
     err = RichConsole(stderr=True)
     ws = current_workspace()
-    if not ws.is_initialized:
-        err.print("Not initialized. Run init first.")
-        raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
+    _preflight(ws, config, stderr=True)
     err.print(f"research_agent MCP server on stdio ({len(ws.corpus_files())} papers)")
     sys.stdout.flush()
     build_server(Services(ws, config)).run(transport="stdio", show_banner=False)

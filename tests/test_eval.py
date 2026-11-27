@@ -125,7 +125,8 @@ def test_judge_scores_only_own_citations():
 
 def test_run_eval_end_to_end(tmp_path, fake_store, fake_embedder):
     ws = Workspace(tmp_path)
-    ws.create()
+    ws.data_dir.mkdir(parents=True, exist_ok=True)
+    ws.ensure_subdirs()
     store = loaded_store(fake_store, fake_embedder)
     write_json_atomic(
         ws.chunks_dir / "p1.json",
@@ -220,7 +221,8 @@ def test_run_eval_end_to_end(tmp_path, fake_store, fake_embedder):
 
 def test_unimplemented_strategy_rejected(tmp_path):
     ws = Workspace(tmp_path)
-    ws.create()
+    ws.data_dir.mkdir(parents=True, exist_ok=True)
+    ws.ensure_subdirs()
     with pytest.raises(ValueError, match="not implemented"):
         run_eval(
             ws,

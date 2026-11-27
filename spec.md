@@ -78,15 +78,15 @@ research_agent/
     │   ├── questions.jsonl  # benchmark questions
     │   ├── gold_edges.jsonl # hand-labeled extraction gold set
     │   └── runs/            # one folder per eval run
-    └── logs/
+    └── last_answer_graph.html  # written by chat /graph
 ```
 
 ### Commands
 
 All commands are `python research_agent.py <command>`.
 
-- **`init`**: create `data/` (and `config.yaml` if missing), then run
-  the full build pipeline (section 5). Idempotent: unchanged files are skipped
+- **`init`**: run the preflight checks, then the full build pipeline
+  (section 5). It does not create `config.yaml` or `data/`. Idempotent: unchanged files are skipped
   by content hash, and an interrupted run resumes at the last completed stage.
   - `--rebuild`: drop all state and rebuild from scratch.
   - `--stage <name>`: rerun one stage for all papers (for example `extract`
@@ -97,9 +97,16 @@ All commands are `python research_agent.py <command>`.
   index.
 - **`status`**: print paper count, chunk count, entity and relationship counts
   by type, models in use, and files that failed or are stale.
-- **`doctor`**: check Neo4j connectivity, Ollama reachability, required API
-  keys, installed models, and that the embedding model and dimension match the
-  existing index. Print a fix for each failure.
+- **Preflight checks** (no command of their own): `init`, `sync`, `ask`,
+  `chat`, `explore`, `eval`, `serve`, and `mcp` first check that `data/`
+  exists, that `config.yaml` exists, Neo4j connectivity and login, Ollama
+  reachability and installed models, required API keys, and that the
+  embedding model and dimension match the existing index. All passing prints
+  one `Checks: ...` line and creates any missing subfolders of `data/`
+  (`corpus/`, `cache/parsed|chunks|metadata|extraction/`, `eval/runs/`,
+  `sessions/`). Any failure prints every check with a fix and stops the
+  command. `init --stage embed` and `init --rebuild` ignore an index
+  mismatch, since they re-embed.
 - **`chat`**: start an interactive session (section 2.3).
 - **`ask "<question>"`**: answer one question and exit.
   - `--strategy vector|graph|hybrid|auto` (default `auto`).
@@ -168,7 +175,7 @@ Gradio demo ----+          (127.0.0.1:8000)
 
 API endpoints (JSON, documented by FastAPI's built-in OpenAPI page):
 
-- `GET /health`: Neo4j, Ollama, and model checks (same as `doctor`).
+- `GET /health`: Neo4j, Ollama, and model checks (the preflight service checks).
 - `GET /status`: corpus and graph counts, stale or failed files.
 - `POST /documents`: upload a PDF into `corpus/`.
 - `POST /sync`: run the build pipeline for new or changed files and return a
@@ -291,7 +298,7 @@ research_agent/
 │   ├── cli.py               # Typer commands
 │   ├── config.py            # config.yaml schema (Pydantic) and loading
 │   ├── workspace.py         # project paths (data/), manifest, stage tracking
-│   ├── doctor.py            # environment checks for the doctor command
+│   ├── doctor.py            # preflight checks run before every command
 │   ├── models.py            # LLM and embedding factory (section 8)
 │   ├── db.py                # Neo4j driver, schema setup, constraints, indexes
 │   ├── pipeline/
@@ -660,8 +667,8 @@ bedrock:   { region: null, profile: null }   # null: AWS_REGION / AWS_PROFILE
   since thinking adds latency without improving cited answers much.
 - Embedding models with task prefixes get them applied automatically
   (`search_document: ` and `search_query: ` for `nomic-embed-text`).
-- Changing the embedding model requires re-embedding the corpus. `doctor`
-  and `init` detect the mismatch and refuse to mix vectors; run
+- Changing the embedding model requires re-embedding the corpus. The
+  preflight checks and `init` detect the mismatch and refuse to mix vectors; run
   `init --stage embed` (without `--limit`) to re-embed every paper.
 - Every answer and eval run records the model IDs used.
 
@@ -803,12 +810,12 @@ with the same config, corpus, and question file regenerates the same tables
 2. `ollama pull gemma4:12b-mlx` and `ollama pull nomic-embed-text`.
 3. `conda env create -f environment.yml` (first time) or
    `conda activate research_agent && pip install -e ".[dev]"`.
-4. Put PDFs in `data/corpus/`.
+4. `mkdir -p data/corpus` (`data/` is not in git) and put PDFs there.
 5. Put `NEO4J_PASSWORD` in `.env` at the repo root, then start Neo4j from the
    root: `docker compose up -d`.
 6. Start Ollama (`ollama serve`, or the desktop app).
 7. Export API keys for any hosted provider in `config.yaml`.
-8. `python research_agent.py doctor`, then `python research_agent.py init`.
+8. `python research_agent.py init` (it runs the preflight checks first).
 9. Optional web UI: in one terminal `python research_agent.py serve`, in a
    second `python research_agent.py ui` (Streamlit) or
    `python research_agent.py ui --app gradio`.
@@ -849,6 +856,7 @@ surprised you.
   `config.yaml` loading and validation, `docker-compose.yml` for Neo4j,
   `doctor`.
 - **Done when:** `doctor` reports Neo4j, Ollama, and both models as OK.
+  (Later, `doctor` was replaced by preflight checks that every command runs.)
 - **Learn:** Neo4j basics in the browser console, the Ollama HTTP API, Typer.
 
 ### M1: Parse and Chunk

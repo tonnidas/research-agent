@@ -13,20 +13,18 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import write_default_config
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = "data"
+# Created inside data/ when missing. data/ itself must exist (a preflight check), and
+# docker compose creates data/neo4j/ when it mounts it.
 DATA_SUBDIRS = (
     "corpus",
     "cache/parsed",
     "cache/chunks",
     "cache/metadata",
     "cache/extraction",
-    "neo4j",
-    "sessions",
     "eval/runs",
-    "logs",
+    "sessions",
 )
 MANIFEST_VERSION = 1
 
@@ -71,18 +69,12 @@ class Workspace:
     def sessions_dir(self) -> Path:
         return self.data_dir / "sessions"
 
-    @property
-    def is_initialized(self) -> bool:
-        return self.data_dir.is_dir() and self.config_path.exists()
-
-    def create(self) -> bool:
-        """Create data/ and, if missing, a default config. Returns True if config was new."""
+    def ensure_subdirs(self) -> None:
+        """Create the subfolders of data/ that the app writes to. data/ must exist."""
+        if not self.data_dir.is_dir():
+            raise FileNotFoundError(f"{self.data_dir} does not exist")
         for sub in DATA_SUBDIRS:
             (self.data_dir / sub).mkdir(parents=True, exist_ok=True)
-        if self.config_path.exists():
-            return False
-        write_default_config(self.config_path)
-        return True
 
     def corpus_files(self) -> list[Path]:
         if not self.corpus_dir.is_dir():

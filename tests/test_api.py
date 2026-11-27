@@ -81,7 +81,8 @@ class Rewriter:
 def ws(tmp_path):
     ws = Workspace(tmp_path)
     (tmp_path / "data" / "corpus").mkdir(parents=True)
-    ws.create()
+    ws.data_dir.mkdir(parents=True, exist_ok=True)
+    ws.ensure_subdirs()
     return ws
 
 

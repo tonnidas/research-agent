@@ -155,7 +155,7 @@ def build(
         raise ValueError(f"unknown stage '{stage}'; choose from: {choices}")
     if rebuild:
         ws.clear_build_cache()
-    ws.create()
+    ws.ensure_subdirs()
     # Forcing a stage also reruns every stage after it.
     forced = set(STAGES[STAGES.index(stage) :]) if stage in STAGES else set()
     # Only the stage named in --stage bypasses its cache (OpenAlex responses, LLM
@@ -564,7 +564,7 @@ def sync(
 
     New and changed files are handled by build, which skips unchanged ones.
     """
-    ws.create()
+    ws.ensure_subdirs()
     manifest = Manifest.load(ws.manifest_path)
     present = {ws.rel(p) for p in ws.corpus_files()}
     gone = sorted(k for k in manifest.papers if k not in present)

@@ -1,7 +1,7 @@
 import pytest
 
-from research_agent.config import Config, ConfigError, load_config, write_default_config
-from research_agent.workspace import Workspace
+from research_agent.config import Config, ConfigError, load_config
+from research_agent.workspace import REPO_ROOT, Workspace
 
 
 def test_missing_file_returns_defaults(tmp_path):
@@ -10,10 +10,9 @@ def test_missing_file_returns_defaults(tmp_path):
     assert config.models.embeddings.model == "nomic-embed-text"
 
 
-def test_default_config_round_trips(tmp_path):
-    path = tmp_path / "config.yaml"
-    write_default_config(path)
-    assert load_config(path) == Config()
+def test_committed_config_is_valid():
+    config = load_config(REPO_ROOT / "config.yaml")
+    assert config.models.embeddings.provider == "ollama"
 
 
 def test_partial_config_keeps_other_defaults(tmp_path):
@@ -40,14 +39,16 @@ def test_invalid_config_raises(tmp_path, text):
         load_config(path)
 
 
-def test_workspace_create_is_idempotent(tmp_path):
+def test_subdirs_need_data_and_no_config_is_written(tmp_path):
     ws = Workspace(tmp_path)
-    assert ws.create() is True
-    assert ws.config_path.exists()
-    assert (ws.data_dir / "cache" / "chunks").is_dir()
-    ws.config_path.write_text("chunking: {target_tokens: 300}\n")
-    assert ws.create() is False
-    assert "300" in ws.config_path.read_text()
+    with pytest.raises(FileNotFoundError):
+        ws.ensure_subdirs()
+    ws.data_dir.mkdir()
+    ws.ensure_subdirs()
+    ws.ensure_subdirs()  # idempotent
+    for sub in ("corpus", "cache/chunks", "eval/runs", "sessions"):
+        assert (ws.data_dir / sub).is_dir()
+    assert not ws.config_path.exists()
 
 
 def test_groq_chat_model_disables_reasoning(monkeypatch):

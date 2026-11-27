@@ -1,10 +1,11 @@
-"""Environment checks for the doctor command."""
+"""Preflight checks that every command runs before doing work (and GET /health)."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 from neo4j import GraphDatabase
@@ -28,6 +29,30 @@ class CheckResult:
     @property
     def ok(self) -> bool:
         return self.status != "fail"
+
+
+def check_data(data_dir: Path) -> CheckResult:
+    """data/ is git-ignored, so a fresh clone does not have it; the app creates only its
+    subfolders."""
+    if not data_dir.is_dir():
+        return _fail(
+            "Data",
+            f"{data_dir.name}/ not found",
+            f"Create it and add PDFs: mkdir -p {data_dir.name}/corpus",
+        )
+    return _ok("Data", f"{data_dir.name}/")
+
+
+def check_config(path: Path, config: Config) -> CheckResult:
+    """config.yaml must exist: without it the built-in defaults run silently."""
+    if not path.exists():
+        return _fail(
+            "Config",
+            f"{path.name} not found",
+            f"Restore it with `git checkout {path.name}`.",
+        )
+    providers = sorted({ref.provider for ref in config.models.roles().values()})
+    return _ok("Config", f"{path.name} ({', '.join(providers)})")
 
 
 def _ok(name: str, detail: str) -> CheckResult:

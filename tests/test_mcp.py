@@ -11,7 +11,8 @@ from research_agent.workspace import Workspace
 @pytest.fixture
 def server(tmp_path):
     ws = Workspace(tmp_path)
-    ws.create()
+    ws.data_dir.mkdir(parents=True, exist_ok=True)
+    ws.ensure_subdirs()
     return build_server(services(ws, store=Store()))
 
 

@@ -18,7 +18,8 @@ APP = str(Path(__file__).parents[1] / "src" / "research_agent" / "ui" / "streaml
 def ws(tmp_path):
     ws = Workspace(tmp_path)
     (tmp_path / "data" / "corpus").mkdir(parents=True)
-    ws.create()
+    ws.data_dir.mkdir(parents=True, exist_ok=True)
+    ws.ensure_subdirs()
     run = ws.data_dir / "eval" / "runs" / "20261126T074227Z"
     run.mkdir(parents=True)
     summary = {
