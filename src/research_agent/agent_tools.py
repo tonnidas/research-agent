@@ -27,7 +27,7 @@ from typing import Annotated
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately, trim_messages
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import MemorySaver
@@ -122,6 +122,12 @@ class ToolAgent:
             for t in mcp_tools
         ]
         bound = self.llm.bind_tools(schemas)
+        if type(self.llm).__name__ == "ChatBedrockConverse":
+            # Bedrock prompt caching: langchain-aws puts cache points after the tools, the
+            # system prompt and the latest messages, so each call in a turn reads the
+            # previous call's prompt from cache. Claude Haiku 4.5 caches only prefixes of
+            # 4,096 tokens or more.
+            bound = bound.bind(cache_control={"type": "ephemeral"})
 
         def history(state: AgentState) -> list:
             """The current turn in full, plus earlier turns as question-and-answer pairs.
@@ -151,10 +157,14 @@ class ToolAgent:
 
         async def agent(state: AgentState) -> dict:
             messages = [SystemMessage(SYSTEM_PROMPT), *history(state)]
-            if state.get("tool_calls", 0) >= MAX_TOOL_CALLS:
-                reply = await self.llm.ainvoke([*messages, SystemMessage(FORCE_ANSWER)])
-            else:
-                reply = await bound.ainvoke(messages)
+            if state.get("tool_calls", 0) < MAX_TOOL_CALLS:
+                return {"messages": [await bound.ainvoke(messages)]}
+            # Same model, tools and prefix as the earlier calls, so the prompt is read from
+            # cache; the instruction goes last. Tool calls it still makes are dropped.
+            reply = await bound.ainvoke([*messages, HumanMessage(FORCE_ANSWER)])
+            if reply.tool_calls:
+                text = reply.content if isinstance(reply.content, str) else _text(reply.content)
+                reply = AIMessage(content=text, usage_metadata=reply.usage_metadata)
             return {"messages": [reply]}
 
         async def tools(state: AgentState) -> dict:
@@ -213,9 +223,17 @@ class ToolAgent:
         seconds = round(time.perf_counter() - t0, 2)
         turn = state["messages"][prior_messages:]
         usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+        cache = {"cache_read": 0, "cache_write": 0}
         for m in turn:
+            meta = getattr(m, "usage_metadata", None) or {}
             for k in usage:
-                usage[k] += (getattr(m, "usage_metadata", None) or {}).get(k, 0)
+                usage[k] += meta.get(k, 0)
+            details = meta.get("input_token_details") or {}
+            cache["cache_read"] += details.get("cache_read", 0)
+            # langchain-aws reports writes per TTL and sets cache_creation to 0.
+            writes = ("cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+            cache["cache_write"] += sum(details.get(k, 0) for k in writes)
+        usage |= cache  # input_tokens includes the cached tokens
         trace = {
             "retrieval": {
                 "strategy": "agent_tools",

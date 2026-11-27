@@ -1,5 +1,5 @@
 import pytest
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from test_tools import Emb, Store
 
 from research_agent import tools
@@ -94,7 +94,7 @@ def test_tool_limit_forces_an_answer(make_agent):
     assert r.refused
     assert len(r.trace["retrieval"]["tool_calls"]) == MAX_TOOL_CALLS
     last = llm.calls[-1][-1]
-    assert isinstance(last, SystemMessage) and last.content == FORCE_ANSWER
+    assert isinstance(last, HumanMessage) and last.content == FORCE_ANSWER
 
 
 def test_session_memory_and_tool_errors(make_agent):
