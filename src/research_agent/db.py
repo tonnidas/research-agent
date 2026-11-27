@@ -597,6 +597,49 @@ class GraphStore:
         with self._driver.session(database=self._db, default_access_mode=READ_ACCESS) as s:
             return s.execute_read(work)
 
+    def list_papers(self) -> list[dict]:
+        """Every paper with its metadata and authors in byline order."""
+        records = self._run(
+            "MATCH (p:Paper) "
+            "OPTIONAL MATCH (r:Researcher)-[a:AUTHORED]->(p) "
+            "WITH p, r, a ORDER BY a.position "
+            "RETURN p.id AS id, p.title AS title, p.year AS year, p.venue AS venue, "
+            "[x IN collect(r.name) WHERE x IS NOT NULL] AS authors ORDER BY id"
+        )
+        return [dict(r) for r in records]
+
+    def paper_detail(self, paper_id: str) -> dict | None:
+        """One paper: metadata, authors, section titles in order, and in-corpus citations."""
+        records = self._run(
+            "MATCH (p:Paper {id: $pid}) "
+            "OPTIONAL MATCH (r:Researcher)-[a:AUTHORED]->(p) "
+            "WITH p, r, a ORDER BY a.position "
+            "WITH p, [x IN collect(r.name) WHERE x IS NOT NULL] AS authors "
+            "CALL (p) { MATCH (c:Chunk)-[:PART_OF]->(p) "
+            "  WITH c ORDER BY c.section_index, c.page_start "
+            "  RETURN collect(DISTINCT c.section_title) AS sections, count(c) AS chunks } "
+            "CALL (p) { OPTIONAL MATCH (p)-[:CITES]->(q:Paper) "
+            "  RETURN [x IN collect({id: q.id, title: q.title}) WHERE x.id IS NOT NULL] AS cites } "
+            "CALL (p) { OPTIONAL MATCH (q:Paper)-[:CITES]->(p) "
+            "  RETURN [x IN collect({id: q.id, title: q.title}) WHERE x.id IS NOT NULL] "
+            "  AS cited_by } "
+            "RETURN p.id AS id, p.title AS title, p.year AS year, p.venue AS venue, "
+            "p.doi AS doi, p.num_pages AS pages, authors, sections, chunks, cites, cited_by",
+            pid=paper_id,
+        )
+        return dict(records[0]) if records else None
+
+    def chunk_neighbors(self, chunk_id: str) -> tuple[str | None, str | None]:
+        """IDs of the chunks just before and after this one in its section (NEXT links)."""
+        records = self._run(
+            "MATCH (c:Chunk {id: $cid}) "
+            "OPTIONAL MATCH (prev:Chunk)-[:NEXT]->(c) "
+            "OPTIONAL MATCH (c)-[:NEXT]->(nxt:Chunk) "
+            "RETURN prev.id AS prev, nxt.id AS next",
+            cid=chunk_id,
+        )
+        return (records[0]["prev"], records[0]["next"]) if records else (None, None)
+
     def schema_summary(self) -> str:
         """Node labels and relationship patterns present in the graph, for Text2Cypher."""
         records = self._run(
@@ -628,3 +671,20 @@ def path_to_dict(path: Path) -> dict:
         "nodes": [node_to_dict(n) for n in path.nodes],
         "rels": [rel_to_dict(r) for r in path.relationships],
     }
+
+
+def to_jsonable(value):
+    """A Cypher result value as plain JSON: nodes, relationships, and paths become dicts."""
+    if isinstance(value, Path):
+        return path_to_dict(value)
+    if isinstance(value, Relationship):
+        return rel_to_dict(value)
+    if isinstance(value, Node):
+        return node_to_dict(value)
+    if isinstance(value, dict):
+        return {k: to_jsonable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [to_jsonable(v) for v in value]
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    return str(value)  # dates, points, durations

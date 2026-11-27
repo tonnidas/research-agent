@@ -253,8 +253,28 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
 1. The user adds the server to an MCP client's config (Kiro, Claude Desktop).
 2. The client starts `research_agent.py mcp` as a subprocess over stdio (no
    network port) and lists its tools.
-3. When the client's model calls `ask`, the server runs Chat steps 3 and 4
-   with any history the client passes, and returns the answer and citations
-   as JSON.
-4. `search_entities`, `get_neighborhood`, `get_chunk`, and `corpus_status`
-   read from Neo4j and the manifest and return JSON, with no LLM calls.
+3. The client's model decides which tools to call and writes the answer
+   itself; the server never answers. Every tool is read-only and returns JSON.
+   The logic lives in `src/research_agent/tools.py`; `mcp_server.py` only
+   registers it.
+   - `search_passages(query, k)`: Ask step 3's passage search (Neo4j vector
+     index + full-text BM25, merged by RRF), then Cohere rerank to `k`
+     (max 20).
+   - `search_graph(question, k)`: Ask step 3's graph search with path
+     templates only, then rerank. If the question names no entity in the
+     graph, it returns nothing with a note; there is no Text2Cypher inside the
+     server.
+   - `graph_schema()`: relationship patterns read from Neo4j, plus properties
+     and Cypher rules, for the client to write its own query.
+   - `run_cypher(cypher)`: one read-only query written by the client's model.
+     It must be a single statement starting with `MATCH` or `WITH`, write and
+     admin keywords are rejected, `LIMIT 50` is added if missing, and it runs
+     in a read-only Neo4j session with a 5 s timeout.
+   - `get_passage(chunk_id, context)`: the passage, and with `context=1` the
+     passages before and after it (NEXT links).
+   - `list_papers()` and `get_paper(paper_id)`: paper metadata, authors,
+     section titles, and in-corpus citations (CITES).
+   - `find_entity(name)` and `get_neighborhood(entity_id, label, hops)`:
+     entity lookup and its edges with evidence chunk IDs.
+4. The reranker is the only model call in the server; the other tools read
+   Neo4j only.

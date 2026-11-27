@@ -647,7 +647,6 @@ def mcp() -> None:
 
     from rich.console import Console as RichConsole
 
-    from .api.app import Services
     from .mcp_server import build_server
 
     # stdout carries the MCP protocol; anything else printed there breaks the client.
@@ -657,7 +656,7 @@ def mcp() -> None:
     _preflight(ws, config, stderr=True)
     err.print(f"research_agent MCP server on stdio ({len(ws.corpus_files())} papers)")
     sys.stdout.flush()
-    build_server(Services(ws, config)).run(transport="stdio", show_banner=False)
+    build_server(config).run(transport="stdio", show_banner=False)
 
 
 @app.command()

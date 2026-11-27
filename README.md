@@ -32,7 +32,8 @@ research_agent/
 │   ├── chat.py            # chat session
 │   ├── eval/              # benchmark and report
 │   ├── api/               # FastAPI service
-│   ├── mcp_server.py      # MCP server (stdio)
+│   ├── tools.py           # corpus search and read functions (the MCP tools)
+│   ├── mcp_server.py      # MCP server (stdio) over tools.py
 │   └── ui/                # Streamlit and Gradio apps
 ├── tests/
 └── data/                  # everything local (not in git)
@@ -128,10 +129,23 @@ python research_agent.py ui                # http://127.0.0.1:8501
 
 ### MCP Server
 
-`python research_agent.py mcp` serves the tools `ask`, `search_entities`,
-`get_neighborhood`, `get_chunk`, and `corpus_status` over stdio. The MCP client
-starts it; it opens no network port. For example, in `~/.kiro/settings/mcp.json`
-(or Claude Desktop's config):
+`python research_agent.py mcp` serves read-only tools for searching and reading
+the corpus over stdio. It does not answer questions; the calling model does.
+The MCP client starts it; it opens no network port.
+
+| Tool | Returns |
+|---|---|
+| `search_passages(query, k)` | Passages by vector + BM25 search, reranked |
+| `search_graph(question, k)` | Linked entities, graph paths, facts, and their passages |
+| `graph_schema()` | Node labels, relationship patterns, and properties |
+| `run_cypher(cypher)` | Rows of one read-only Cypher query (max 50, 5 s timeout) |
+| `get_passage(chunk_id, context)` | A passage, optionally with its neighbors |
+| `list_papers()` | Every paper with title, year, venue, and authors |
+| `get_paper(paper_id)` | Metadata, sections, and in-corpus citations |
+| `find_entity(name)` | An entity by name or alias, plus close matches |
+| `get_neighborhood(entity_id, label, hops)` | Nodes and edges with evidence chunk IDs |
+
+For example, in `~/.kiro/settings/mcp.json` (or Claude Desktop's config):
 
 ```json
 {

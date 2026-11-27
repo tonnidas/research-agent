@@ -1,117 +1,105 @@
-"""MCP server: the project's question answering and graph lookups as MCP tools.
+"""MCP server: search and read the paper corpus. The logic lives in tools.py.
 
 Runs over stdio only (`research_agent.py mcp`): the MCP client starts it as a
-subprocess, so it opens no network port. Tools are read-only apart from the model
-calls `ask` makes; uploads and sync stay in the CLI and the web UI.
+subprocess, so it opens no network port. Every tool is read-only; the only model
+call is the reranker. Answering is the agent's job, not the server's.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict
-from typing import Literal
-
 from fastmcp import FastMCP
 
-from .answer import ask as answer_question
-from .api.app import Services
-from .chat import rewrite_question
-from .explore import find_entity, neighborhood
-from .models import model_id
-from .pipeline.run import paper_statuses
+from . import tools
+from .config import Config
+from .db import GraphStore
+from .models import embedder
+from .retrieval.search import Search
 
-INSTRUCTIONS = """Answers questions about a corpus of research papers (graph ML) using a
-knowledge graph plus passage search. Every answer cites passages by number; the
-citations list gives each passage's paper, pages, and chunk ID. An answer with
-refused=true means the corpus does not support an answer. Use search_entities and
-neighborhood to explore methods, datasets, and problems, and get_chunk to read a
-cited passage in full."""
+INSTRUCTIONS = """Search and read a corpus of research papers on graph machine learning,
+stored as a knowledge graph (methods, datasets, problems, concepts, papers, authors) plus
+text passages. Every passage has a chunk_id; cite passages by chunk_id. Start with
+search_passages for most questions; use search_graph when the question names methods,
+datasets, or problems; use find_entity, get_neighborhood, and run_cypher (after
+graph_schema) for structured questions such as counts or "which papers use both X and Y"."""
+
+READ_ONLY = {"readOnlyHint": True, "openWorldHint": False}
 
 
-def build_server(services: Services) -> FastMCP:
+class LazyCorpus:
+    """Connects to Neo4j and builds the embedder on the first tool call."""
+
+    def __init__(self, config: Config, corpus: tools.Corpus | None = None):
+        self.config = config
+        self._corpus = corpus
+
+    def get(self) -> tools.Corpus:
+        if self._corpus is None:
+            self._corpus = tools.Corpus(
+                GraphStore.connect(self.config),
+                embedder(self.config),
+                Search.from_config(self.config),
+            )
+        return self._corpus
+
+
+def build_server(config: Config, corpus: tools.Corpus | None = None) -> FastMCP:
     mcp = FastMCP("research_agent", instructions=INSTRUCTIONS)
-    s = services
+    c = LazyCorpus(config, corpus)
 
-    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
-    def ask(
-        question: str,
-        strategy: Literal["auto", "hybrid", "vector", "graph"] = "auto",
-        history: list[dict] | None = None,
-        include_trace: bool = False,
-    ) -> dict:
-        """Answer a question from the papers, with numbered citations.
+    @mcp.tool(annotations=READ_ONLY)
+    def search_passages(query: str, k: int = 8) -> dict:
+        """Find passages by meaning and keywords (vector + BM25), reranked. Returns up to k
+        (max 20) passages with chunk_id, paper, section, pages, and text."""
+        return tools.search_passages(c.get(), query, k)
 
-        history: earlier turns as [{"question": ..., "answer": ...}], used to resolve
-        follow-ups such as "which datasets do they use?".
-        """
-        emb, answer_llm, agent_llm, search = s.models()
-        pairs = [(h.get("question", ""), h.get("answer", "")) for h in history or []]
-        standalone = rewrite_question(agent_llm, pairs, question)
-        result = answer_question(
-            standalone,
-            store=s.get_store(),
-            emb=emb,
-            llm=answer_llm,
-            llm_id=model_id(s.config.models.answer),
-            top_k=s.config.retrieval.top_k,
-            strategy=strategy,
-            agent_llm=agent_llm,
-            search=search,
-        )
-        out = {
-            "question": question,
-            "standalone": standalone,
-            "strategy": strategy,
-            "answer": result.answer,
-            "refused": result.refused,
-            "citations": [asdict(c) for c in result.citations],
-            "graph_paths": result.graph_paths,
-            "warnings": result.warnings,
-        }
-        if include_trace:
-            out["trace"] = result.trace
-        return out
+    @mcp.tool(annotations=READ_ONLY)
+    def search_graph(question: str, k: int = 8) -> dict:
+        """Follow knowledge-graph paths from the methods, datasets, and problems named in the
+        question. Returns linked entities, paths, facts (each with the chunk_ids that state
+        it), and the supporting passages. Empty, with a note, if the question names nothing
+        in the graph."""
+        return tools.search_graph(c.get(), question, k)
 
-    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
-    def search_entities(name: str) -> dict:
-        """Find an entity (method, dataset, problem, concept, paper, researcher) by name or
-        alias. Returns the exact match, if any, and close matches."""
-        match, others = find_entity(s.get_store().entity_catalog(), name)
-        return {"match": match, "others": others}
+    @mcp.tool(annotations=READ_ONLY)
+    def graph_schema() -> dict:
+        """Node labels, relationship patterns, and properties of the graph. Read this before
+        writing Cypher for run_cypher."""
+        return tools.graph_schema(c.get())
 
-    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
+    @mcp.tool(annotations=READ_ONLY)
+    def run_cypher(cypher: str) -> dict:
+        """Run one read-only Cypher query (MATCH ... RETURN ...) and get the rows. Write,
+        admin, and procedure clauses are rejected; at most 50 rows; 5 s timeout. Returned
+        paths and relationships include source_chunk_ids."""
+        return tools.run_cypher(c.get(), cypher)
+
+    @mcp.tool(annotations=READ_ONLY)
+    def get_passage(chunk_id: str, context: int = 0) -> dict:
+        """The full text of a passage with its paper, section, and pages. context=1 also
+        returns the passages just before and after it."""
+        return tools.get_passage(c.get(), chunk_id, context)
+
+    @mcp.tool(annotations=READ_ONLY)
+    def list_papers() -> dict:
+        """Every paper in the corpus: arXiv ID, title, year, venue, and authors."""
+        return tools.list_papers(c.get())
+
+    @mcp.tool(annotations=READ_ONLY)
+    def get_paper(paper_id: str) -> dict:
+        """One paper: metadata, authors, section titles, and which papers in the corpus it
+        cites or is cited by."""
+        return tools.get_paper(c.get(), paper_id)
+
+    @mcp.tool(annotations=READ_ONLY)
+    def find_entity(name: str) -> dict:
+        """Look up a method, dataset, problem, concept, paper, or researcher by name or
+        alias. Returns the exact match and close matches with label and id."""
+        return tools.find_entity(c.get(), name)
+
+    @mcp.tool(annotations=READ_ONLY)
     def get_neighborhood(entity_id: str, label: str, hops: int = 1) -> dict:
-        """An entity's graph neighborhood: nodes, and edges with their evidence chunk IDs.
-        Take entity_id and label from search_entities. hops is 1 to 3."""
-        hops = max(1, min(3, hops))
-        store = s.get_store()
-        entity = next(
-            (r for r in store.entity_catalog() if r["label"] == label and r["id"] == entity_id),
-            None,
-        )
-        if entity is None:
-            raise ValueError(f"no {label} with id {entity_id}; use search_entities first")
-        nb = neighborhood(store, entity, hops)
-        return {
-            "center": nb.center,
-            "nodes": list(nb.nodes.values()),
-            "edges": [asdict(e) for e in nb.edges],
-        }
-
-    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
-    def get_chunk(chunk_id: str) -> dict:
-        """The full text of a passage, with its paper and pages, e.g. a cited chunk ID."""
-        hits = s.get_store().chunks_by_ids([chunk_id])
-        if not hits:
-            raise ValueError(f"no chunk {chunk_id}")
-        return asdict(hits[0])
-
-    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
-    def corpus_status() -> dict:
-        """The papers in the corpus with their build state, plus graph counts."""
-        papers = [
-            {"paper_id": p.paper_id, "title": p.title, "state": p.state}
-            for p in paper_statuses(s.ws, s.config)
-        ]
-        return {"papers": papers, "graph": s.get_store().graph_counts()}
+        """An entity's graph neighborhood (hops 1 to 3): nodes, and edges with the chunk_ids
+        that state them. Take entity_id and label from find_entity."""
+        return tools.get_neighborhood(c.get(), entity_id, label, hops)
 
     return mcp
