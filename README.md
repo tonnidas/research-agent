@@ -29,6 +29,7 @@ research_agent/
 │   ├── retrieval/         # passage search, graph retrieval, fusion, citations
 │   ├── answer.py          # answer generation and citation checks
 │   ├── agent_pipeline.py  # agent_pipeline strategy: fixed LangGraph pipeline
+│   ├── agent_tools.py     # agent_tools: tool-calling chat agent over MCP
 │   ├── chat.py            # chat session
 │   ├── eval/              # benchmark and report
 │   ├── api/               # FastAPI service
@@ -102,7 +103,7 @@ Put PDFs in `data/corpus/`, then:
 ```bash
 python research_agent.py init                  # build the graph and index
 python research_agent.py ask "How do GRACE and GCA generate graph views?"
-python research_agent.py chat                  # multi-turn, /help for commands
+python research_agent.py chat                  # chat with the agent, /help for commands
 ```
 
 | Command | What it does |
@@ -111,7 +112,7 @@ python research_agent.py chat                  # multi-turn, /help for commands
 | `sync` | Apply added, changed, or removed PDFs. |
 | `status` | Per-paper build status and counts. |
 | `ask "<question>"` | One answer; `--strategy`, `--json`, `--trace`. |
-| `chat` | Multi-turn chat with citations and `/why` traces. |
+| `chat` | Multi-turn chat; the agent calls the MCP tools as needed. |
 | `explore "<entity>"` | An entity's neighbors; `--html` for a graph view. |
 | `eval` | Run the benchmark in `data/eval/` and write a report. |
 | `serve` | Local API on `127.0.0.1:8000`. |

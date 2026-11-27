@@ -177,24 +177,37 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
 
 ## Chat
 
-1. The user runs `chat`. The app connects to Neo4j and builds the model
-   clients once, and shows a `>` prompt.
-2. The user types a question.
-3. If it is a follow-up, an LLM call (agent model) rewrites it into a
-   standalone question using the last 3 turns (answers cut to 600
-   characters), and the app prints `Searching for: ...`.
-4. Retrieve, answer, and check run exactly as in Ask steps 3 to 5, with the
-   same function (`answer.ask`) and only the standalone question. The answer
-   model never sees earlier turns.
-5. The app prints the answer and sources, keeps the turn in memory, and goes
-   back to step 2.
+1. The user runs `chat`. The app starts the MCP server
+   (`research_agent.py mcp`) as a subprocess over stdio, builds the agent
+   model client, and shows a `>` prompt.
+2. The user types a message.
+3. The `agent_tools` LangGraph agent runs one turn:
+
+   ```text
+   START --> agent (LLM with MCP tools) --tool calls--> tools (MCP) --> agent --> ... --> END
+   ```
+
+   - The LLM decides whether to call tools, which ones, and when it has
+     enough. Messages such as greetings or thanks need no tools.
+   - It sees the current turn in full, plus earlier turns as question and
+     answer pairs trimmed to about 24,000 tokens, so follow-ups such as
+     "they" need no rewrite step.
+   - After 6 tool calls in a turn, the app tells it to answer from what it
+     has.
+   - On Bedrock, prompt caching lets each call in a turn read the previous
+     call's prompt from cache.
+4. The app checks the answer: `[chunk_id]` citations become [1], [2], and
+   citations to passages that no tool returned are removed with a warning.
+   A reply starting with `NOT_SUPPORTED` is a refusal.
+5. The app prints one line per tool call, for example
+   `- search_passages(query='GRACE augmentations', k=8)`, then the answer
+   and sources, and goes back to step 2.
 6. At any prompt the user can type:
-   - `/why`: the last trace.
+   - `/why`: the last trace (tool calls, tokens, cache reads and writes).
    - `/sources`: the full text of the cited passages.
-   - `/graph [file]`: an HTML graph of the edges the answer used.
-   - `/strategy <name>`: switch strategy.
-   - `/new`: save and start fresh.
+   - `/new`: save and start a fresh session.
    - `/save`: save the session.
+   - `/help`: list commands.
 7. On `/exit` or Ctrl-D, the app saves the session as JSON to
    `data/sessions/` and quits.
 
