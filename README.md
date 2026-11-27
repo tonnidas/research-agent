@@ -28,7 +28,7 @@ research_agent/
 │   ├── pipeline/          # parse, chunk, embed, metadata, extract, resolve
 │   ├── retrieval/         # passage search, graph retrieval, fusion, citations
 │   ├── answer.py          # answer generation and citation checks
-│   ├── agent.py           # the auto strategy (LangGraph)
+│   ├── agent_pipeline.py  # agent_pipeline strategy: fixed LangGraph pipeline
 │   ├── chat.py            # chat session
 │   ├── eval/              # benchmark and report
 │   ├── api/               # FastAPI service

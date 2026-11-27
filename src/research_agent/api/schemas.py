@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Strategy = Literal["vector", "graph", "hybrid", "auto"]
+Strategy = Literal["vector", "graph", "hybrid", "agent_pipeline"]
 
 
 class HistoryTurn(BaseModel):
@@ -16,7 +16,7 @@ class HistoryTurn(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
-    strategy: Strategy = "auto"
+    strategy: Strategy = "agent_pipeline"
     history: list[HistoryTurn] = Field(default_factory=list, max_length=20)
 
 

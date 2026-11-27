@@ -49,7 +49,7 @@ class Strategy(StrEnum):
     vector = "vector"
     graph = "graph"
     hybrid = "hybrid"
-    auto = "auto"
+    agent_pipeline = "agent_pipeline"
 
 
 class ExportFormat(StrEnum):
@@ -259,7 +259,7 @@ def _preflight(ws: Workspace, config, *, allow: tuple[str, ...] = (), stderr: bo
 
 @app.command()
 def chat(
-    strategy: Strategy = typer.Option(Strategy.auto, "--strategy"),
+    strategy: Strategy = typer.Option(Strategy.agent_pipeline, "--strategy"),
 ) -> None:
     """Start an interactive session."""
     from .chat import COMMANDS, ChatSession, answer_graph, parse_command
@@ -382,7 +382,7 @@ def chat(
 @app.command()
 def ask(
     question: str = typer.Argument(..., help="The question to answer."),
-    strategy: Strategy = typer.Option(Strategy.auto, "--strategy"),
+    strategy: Strategy = typer.Option(Strategy.agent_pipeline, "--strategy"),
     as_json: bool = typer.Option(False, "--json", help="Print the full structured result."),
     trace: bool = typer.Option(False, "--trace", help="Print the retrieval trace."),
 ) -> None:
@@ -404,7 +404,7 @@ def ask(
                 top_k=config.retrieval.top_k,
                 strategy=strategy.value,
                 agent_llm=chat_model(config, "agent")
-                if strategy in (Strategy.graph, Strategy.hybrid, Strategy.auto)
+                if strategy in (Strategy.graph, Strategy.hybrid, Strategy.agent_pipeline)
                 else None,
                 search=Search.from_config(config),
             )
@@ -554,7 +554,7 @@ def eval_cmd(
                     answer_llm=None if extraction_only else chat_model(config, "answer"),
                     judge_llm=None if extraction_only else chat_model(config, "judge"),
                     agent_llm=chat_model(config, "agent")
-                    if {"graph", "hybrid", "auto"} & set(chosen)
+                    if {"graph", "hybrid", "agent_pipeline"} & set(chosen)
                     else None,
                     search=None if extraction_only else Search.from_config(config),
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),

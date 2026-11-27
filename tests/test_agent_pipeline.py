@@ -1,8 +1,8 @@
 import pytest
 from conftest import FakeLLM, FakeMessage
 
-from research_agent import agent
-from research_agent.agent import MAX_REPLANS, run_agent
+from research_agent import agent_pipeline as agent
+from research_agent.agent_pipeline import MAX_REPLANS, run_agent
 from research_agent.answer import ask
 from research_agent.db import ChunkHit
 from research_agent.retrieval.graph import Fact, GraphResult, Linked
@@ -132,4 +132,4 @@ def test_refuses_without_answer_call_when_evidence_never_suffices(retrieval):
 
 def test_ask_auto_needs_the_agent_model():
     with pytest.raises(ValueError, match="agent model"):
-        ask("Q?", store=None, emb=None, llm=None, llm_id="x", top_k=4, strategy="auto")
+        ask("Q?", store=None, emb=None, llm=None, llm_id="x", top_k=4, strategy="agent_pipeline")

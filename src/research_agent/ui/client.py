@@ -61,7 +61,9 @@ class ApiClient:
     def job(self, job_id: str) -> dict:
         return self._call("GET", f"/jobs/{job_id}")
 
-    def ask(self, question: str, strategy: str = "auto", history: list[dict] | None = None):
+    def ask(
+        self, question: str, strategy: str = "agent_pipeline", history: list[dict] | None = None
+    ):
         body = {"question": question, "strategy": strategy, "history": history or []}
         return self._call("POST", "/ask", json=body)
 

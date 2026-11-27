@@ -20,7 +20,7 @@ REWRITE_TURNS = 3
 REWRITE_ANSWER_CHARS = 600
 
 COMMANDS = {
-    "/strategy": "/strategy <vector|graph|hybrid|auto>  switch retrieval for the next questions",
+    "/strategy": "/strategy <name>  switch retrieval: vector, graph, hybrid, agent_pipeline",
     "/why": "/why  show the last answer's trace",
     "/sources": "/sources  print the full text of every cited passage",
     "/graph": "/graph [file]  export the graph used by the last answer to HTML",
@@ -75,7 +75,7 @@ class ChatSession:
     ask: Callable[[str, str], AnswerResult]  # (standalone question, strategy) -> result
     rewrite_llm: BaseChatModel
     sessions_dir: Path
-    strategy: str = "auto"
+    strategy: str = "agent_pipeline"
     turns: list[Turn] = field(default_factory=list)
     started: datetime = field(default_factory=lambda: datetime.now(UTC))
 

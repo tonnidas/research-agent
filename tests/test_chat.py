@@ -31,7 +31,7 @@ def result(question, answer="GRACE uses Cora [1].", refused=False, linked=()):
     h = hit("p1:1:0")
     cites = [] if refused else [Citation(1, h.id, "p1", "Title", "Sec", "p. 1", h.text)]
     trace = {"retrieval": {"linked_entities": list(linked)}}
-    return AnswerResult(question, "auto", answer, refused, cites, [h], trace=trace)
+    return AnswerResult(question, "agent_pipeline", answer, refused, cites, [h], trace=trace)
 
 
 def test_first_question_is_not_rewritten():

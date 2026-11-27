@@ -13,7 +13,7 @@ import streamlit.components.v1 as components
 from research_agent.explore import Neighborhood, neighborhood_from_dict, to_html
 from research_agent.ui.client import ApiClient, ApiError
 
-STRATEGIES = ["auto", "hybrid", "vector", "graph"]
+STRATEGIES = ["agent_pipeline", "hybrid", "vector", "graph"]
 
 
 def client() -> ApiClient:

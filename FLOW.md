@@ -139,15 +139,15 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
 1. The user runs `ask "<question>"`, optionally with `--strategy`, `--json`,
    or `--trace`.
 2. The app connects to Neo4j and builds the model clients from `config.yaml`.
-3. **Retrieve,** depending on the strategy (default `auto`):
-   - **Passage search** (used by `vector`, `hybrid`, and `auto`):
+3. **Retrieve,** depending on the strategy (default `agent_pipeline`):
+   - **Passage search** (used by `vector`, `hybrid`, and `agent_pipeline`):
      - `nomic-embed-text` embeds the question.
      - The Neo4j vector index `chunk_embedding` returns the top 50 `Chunk`
        nodes.
      - The Neo4j full-text index `chunk_text` (BM25) returns the top 50 over
        the same nodes.
      - The two lists are merged by reciprocal rank fusion (RRF).
-   - **Graph search** (used by `graph`, `hybrid`, and `auto`):
+   - **Graph search** (used by `graph`, `hybrid`, and `agent_pipeline`):
      - It matches entity names and aliases in the question against the graph.
      - It runs Cypher path templates in Neo4j: up to 3 hops, shortest paths,
        and paths to the label the question asks for.
@@ -159,7 +159,7 @@ Runs at the start of `init`, `sync`, `ask`, `chat`, `explore`, `eval`,
      - `vector`: passage search.
      - `graph`: graph search.
      - `hybrid`: both, merged by RRF.
-     - `auto`: a LangGraph agent. An LLM call classifies the question and
+     - `agent_pipeline`: a fixed LangGraph pipeline. An LLM call classifies the question and
        picks the searches, the app runs them and merges them by RRF, then an
        LLM call checks whether the top passages are enough. If not, it
        suggests queries and the agent searches again (at most twice) or

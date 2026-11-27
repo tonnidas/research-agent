@@ -97,16 +97,16 @@ def ask(
     """Retrieve with the given strategy and answer with citations.
 
     agent_llm is the agent role's model: it writes Text2Cypher queries for the graph
-    strategies and runs the auto strategy's agent. Without it, graph retrieval uses
+    strategies and runs agent_pipeline. Without it, graph retrieval uses
     templates only. search sets keyword search and reranking (default: keyword on,
     no reranker).
     """
     search = search or Search()
-    if strategy == "auto":
-        from .agent import run_agent  # the agent imports this module
+    if strategy == "agent_pipeline":
+        from .agent_pipeline import run_agent  # it imports this module
 
         if agent_llm is None:
-            raise ValueError("the auto strategy needs the agent model")
+            raise ValueError("agent_pipeline needs the agent model")
         return run_agent(
             question,
             store=store,

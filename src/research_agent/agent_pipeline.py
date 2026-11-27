@@ -1,4 +1,4 @@
-"""The auto strategy: a LangGraph agent that plans retrieval and checks its evidence.
+"""agent_pipeline: a fixed LangGraph pipeline that plans retrieval and checks its evidence.
 
 classify -> plan -> retrieve -> check_evidence --enough--> answer
                        ^              |
@@ -269,7 +269,7 @@ def run_agent(
     t1 = time.perf_counter()
 
     retrieval = {
-        "strategy": "auto",
+        "strategy": "agent_pipeline",
         "top_k": top_k,
         "type": state.get("qtype"),
         "plan": state.get("plan"),
@@ -291,7 +291,7 @@ def run_agent(
             "seconds": {"retrieval": round(t1 - t0, 2), "answer": 0.0},
         }
         generated = {"text": "", "refused": True, "usage": {}}
-        return finalize(question, "auto", hits, generated, trace, state.get("paths", []))
+        return finalize(question, "agent_pipeline", hits, generated, trace, state.get("paths", []))
 
     generated = generate_answer(question, hits, llm, facts)
     t2 = time.perf_counter()
@@ -301,4 +301,4 @@ def run_agent(
         "llm": {"model": llm_id, "usage": generated["usage"]},
         "seconds": {"retrieval": round(t1 - t0, 2), "answer": round(t2 - t1, 2)},
     }
-    return finalize(question, "auto", hits, generated, trace, state.get("paths", []))
+    return finalize(question, "agent_pipeline", hits, generated, trace, state.get("paths", []))

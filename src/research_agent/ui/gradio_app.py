@@ -8,7 +8,7 @@ import gradio as gr
 
 from research_agent.ui.client import ApiClient, ApiError
 
-STRATEGIES = ["auto", "hybrid", "vector", "graph"]
+STRATEGIES = ["agent_pipeline", "hybrid", "vector", "graph"]
 
 
 def format_answer(answer: dict) -> str:
@@ -57,7 +57,7 @@ def respond(api: ApiClient, message: str, chat: list[dict], turns: list[dict], s
 def build(api: ApiClient) -> gr.Blocks:
     with gr.Blocks(title="research_agent", analytics_enabled=False) as demo:
         gr.Markdown("## research_agent\nAsk about the papers in the corpus. Answers cite passages.")
-        strategy = gr.Dropdown(STRATEGIES, value="auto", label="Strategy")
+        strategy = gr.Dropdown(STRATEGIES, value="agent_pipeline", label="Strategy")
         chatbot = gr.Chatbot(height=500)
         box = gr.Textbox(placeholder="Ask a question", label="Question")
         turns = gr.State([])
