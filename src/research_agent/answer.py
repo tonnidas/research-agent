@@ -9,6 +9,7 @@ from langchain_core.language_models import BaseChatModel
 
 from .db import ChunkHit, GraphStore
 from .models import Embedder
+from .retrieval.agent_pipeline import pipeline_retrieve
 from .retrieval.evidence import check_citations, format_evidence, pages
 from .retrieval.graph import graph_retrieve, render_facts
 from .retrieval.hybrid import rrf
@@ -23,10 +24,14 @@ Rules:
 - End every sentence that states a fact with the numbers of the passages that support it, \
 for example [2] or [1][3]. Use only the numbers given.
 - Use no outside knowledge. Do not guess.
+- Each passage starts with its paper's title. A passage from one paper may describe \
+another paper's method, for example as a baseline. Attribute a result to a method's own \
+paper only when the passage is from that paper; otherwise say which paper reports it.
 - Graph facts, when given, are relationships extracted from the passages, with the numbers \
 of the passages that state them. Use them to connect information across papers, but cite \
 the passages, and only if a passage supports the sentence.
 - If the passages do not contain the answer, reply with exactly {NOT_SUPPORTED} and nothing else.
+- Start directly with the answer; do not mention the passages or how you answered.
 - Be concise: a few sentences, or a short list when the question asks for several items."""
 
 
@@ -103,20 +108,29 @@ def ask(
     """
     search = search or Search()
     if strategy == "agent_pipeline":
-        from .agent_pipeline import run_agent  # it imports this module
-
         if agent_llm is None:
             raise ValueError("agent_pipeline needs the agent model")
-        return run_agent(
-            question,
-            store=store,
-            emb=emb,
-            llm=llm,
-            llm_id=llm_id,
-            agent_llm=agent_llm,
-            top_k=top_k,
-            search=search,
+        p = pipeline_retrieve(
+            question, store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search
         )
+        if not p.enough:
+            # The evidence check never passed: refuse without calling the answer model.
+            trace = {
+                "retrieval": p.retrieval,
+                "agent": {"tokens": p.tokens, "refused_by": "check_evidence"},
+                "seconds": {"retrieval": p.seconds, "answer": 0.0},
+            }
+            generated = {"text": "", "refused": True, "usage": {}}
+            return finalize(question, strategy, p.hits, generated, trace, p.paths)
+        t1 = time.perf_counter()
+        generated = generate_answer(question, p.hits, llm, p.facts)
+        trace = {
+            "retrieval": p.retrieval,
+            "agent": {"tokens": p.tokens},
+            "llm": {"model": llm_id, "usage": generated["usage"]},
+            "seconds": {"retrieval": p.seconds, "answer": round(time.perf_counter() - t1, 2)},
+        }
+        return finalize(question, strategy, p.hits, generated, trace, p.paths)
     t0 = time.perf_counter()
     facts: list[str] = []
     paths: list[str] = []

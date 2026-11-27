@@ -101,11 +101,22 @@ class Services:
     def get_agent(self):
         """agent_tools with the MCP server in this process; one thread per session."""
         if self.agent is None:
-            from ..agent_tools import SyncAgent
+            from ..agent_tools import SyncAgent, make_research
+            from ..models import embedder
+            from ..retrieval.search import Search
 
-            llm = chat_model(self.config, "agent")
+            research = make_research(
+                self.config,
+                self.get_store(),
+                embedder(self.config),
+                Search.from_config(self.config),
+            )
             self.agent = SyncAgent(
-                self.config, llm, model_id(self.config.models.agent), transport="memory"
+                self.config,
+                chat_model(self.config, "agent"),
+                model_id(self.config.models.agent),
+                transport="memory",
+                research=research,
             )
         return self.agent
 

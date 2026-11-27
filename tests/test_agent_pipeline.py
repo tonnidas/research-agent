@@ -1,10 +1,10 @@
 import pytest
 from conftest import FakeLLM, FakeMessage
 
-from research_agent import agent_pipeline as agent
-from research_agent.agent_pipeline import MAX_REPLANS, run_agent
 from research_agent.answer import ask
 from research_agent.db import ChunkHit
+from research_agent.retrieval import agent_pipeline as agent
+from research_agent.retrieval.agent_pipeline import MAX_REPLANS
 from research_agent.retrieval.graph import Fact, GraphResult, Linked
 
 
@@ -58,8 +58,15 @@ def retrieval(monkeypatch):
 
 def run(agent_llm, reply="An answer [1]."):
     llm = FakeLLM(reply)
-    result = run_agent(
-        "Q?", store=None, emb=None, llm=llm, llm_id="fake/llm", agent_llm=agent_llm, top_k=4
+    result = ask(
+        "Q?",
+        store=None,
+        emb=None,
+        llm=llm,
+        llm_id="fake/llm",
+        top_k=4,
+        strategy="agent_pipeline",
+        agent_llm=agent_llm,
     )
     return result, llm
 

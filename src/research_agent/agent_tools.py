@@ -1,14 +1,18 @@
-"""agent_tools: a tool-calling chat agent over the MCP server.
+"""agent_tools: the chat agent. A tool-calling LLM with search_papers plus the MCP tools.
 
-    START --> agent (LLM with MCP tools) --tool calls--> tools --> agent --> ... --> END
+    START --> agent --search_papers--> tools --> reply --> END
+                |  ^
+                |  +--other MCP tools-- tools
+                +--no tool call--> END
 
-The LLM decides whether to search, what to search for, and when it has enough. It sees
-the whole conversation (a checkpointer keeps one thread per chat session), so follow-ups
-need no rewrite step. finalize() then checks the answer's citations against the passages
-the tools returned in this session.
+search_papers (local, preferred) runs the agent_pipeline strategy on a standalone
+question the LLM writes from the conversation: agent_pipeline retrieval, then the answer
+step over the top passages (answer.ask). Its result is the turn's answer; the chat LLM
+never sees the passages. The other tools come from the MCP server (over stdio, or in
+memory for tests) for quick lookups; for those, the chat LLM writes the answer itself and
+finalize() checks its [chunk_id] citations.
 
-The agent reaches the corpus only through MCP: over stdio (a subprocess, as any MCP
-client would) or in memory (the same server in-process, for eval and tests).
+A checkpointer keeps one thread per chat session.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import re
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -32,6 +37,7 @@ from langchain_core.messages.utils import count_tokens_approximately, trim_messa
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
+from pydantic import BaseModel, Field
 
 from .answer import NOT_SUPPORTED, AnswerResult, Citation
 from .config import Config
@@ -46,27 +52,47 @@ HISTORY_TOKENS = 24_000
 CHUNK_ID = r"[A-Za-z0-9._/-]+:\d+:\d+"
 CITATION_RE = re.compile(rf"\[\s*({CHUNK_ID}(?:\s*[,;]\s*{CHUNK_ID})*)\s*\]")
 
+SEARCH_PAPERS = "search_papers"
+
 SYSTEM_PROMPT = f"""You are a research assistant for a corpus of graph machine learning \
-papers. You answer only from the corpus, using the tools to search and read it.
+papers. You answer only from the corpus.
 
 How to work:
-- For any question about the papers, search before answering. Start with \
-search_passages; use search_graph when the question names methods, datasets, or problems; \
-use find_entity, get_neighborhood, and run_cypher for structured questions such as \
-counts or "which papers use both X and Y" (call graph_schema first, and return paths or \
-relationships so you get source_chunk_ids to cite); use get_passage to read a passage in \
-full. Search again with other words if the results do not answer the question.
+- For any question about what the papers say, propose, find, or compare, call \
+search_papers first, before any other tool, and only once. Give it a standalone \
+question: replace "they", "it", "the same ones", and other references with what they \
+refer to in the conversation, and keep the whole intent, including comparisons with \
+earlier answers. For example, after an answer listing DGI's datasets (Cora, Citeseer), \
+"Does MVGRL beat it on those?" becomes "Does MVGRL outperform DGI on Cora and \
+Citeseer?". search_papers searches the \
+passages and the knowledge graph, checks the evidence, and writes the cited answer for \
+you; the turn ends there.
+- Use the other tools only for quick lookups: the paper list or one paper's metadata \
+(list_papers, get_paper), counts and structured graph queries (graph_schema, then \
+run_cypher), an entity's neighbors (find_entity, then get_neighborhood with hops=1), or \
+a passage the user names (get_passage).
 - Messages that are not about the papers (greetings, thanks, what you can do) need no \
-search and no citations.
+tools and no citations.
 
-How to answer:
+When you answer from the quick-lookup tools:
+- Start directly with the answer. Do not describe your searches.
 - End every sentence that states a fact from the papers with the chunk IDs of the \
-passages that support it, in square brackets, for example [2007.02133:4:0] or \
-[2006.04131:2:2, 2010.14945:3:1]. Cite only chunk IDs that tools returned.
-- Use no outside knowledge about the papers. Do not guess.
-- If the corpus does not contain the answer after searching, reply starting with \
-{NOT_SUPPORTED}, then one sentence on what you looked for.
+passages that support it, in square brackets, for example [2007.02133:4:0]. Cite only \
+chunk IDs that tools returned.
+- Use no outside knowledge and nothing from earlier answers that the tools did not \
+return. Do not guess. If a passage gives a count but names fewer items, say which are \
+missing.
+- If the tools do not contain the answer, reply starting with {NOT_SUPPORTED}, then one \
+sentence on what you looked for.
 - Be concise: a few sentences, or a short list when asked for several items."""
+
+
+class SearchPapersArgs(BaseModel):
+    question: str = Field(
+        description="The user's question rewritten to stand alone, with every reference "
+        "to the conversation replaced by the names it refers to."
+    )
+
 
 FORCE_ANSWER = (
     f"You have used the maximum of {MAX_TOOL_CALLS} tool calls for this question. Answer now "
@@ -83,6 +109,8 @@ class AgentState(MessagesState):
     seen: Annotated[list, operator.add]
     # One record per tool call, for the trace.
     calls: Annotated[list, operator.add]
+    # True once search_papers answered this turn; the caller resets it for each message.
+    answered: bool
 
 
 def _collect_passages(value, found: dict) -> None:
@@ -98,13 +126,25 @@ def _collect_passages(value, found: dict) -> None:
 
 
 class ToolAgent:
-    """One compiled agent graph over an open MCP client; one thread per chat session."""
+    """One compiled agent graph over an open MCP client; one thread per chat session.
 
-    def __init__(self, llm: BaseChatModel, llm_id: str, client: Client):
+    research answers one standalone question (agent_pipeline retrieval plus the answer
+    step); without it, search_papers returns an error to the model."""
+
+    def __init__(
+        self,
+        llm: BaseChatModel,
+        llm_id: str,
+        client: Client,
+        research: Callable[[str], AnswerResult] | None = None,
+    ):
         self.llm = llm
         self.llm_id = llm_id
         self.client = client
+        self.research = research
         self.graph = None
+        # search_papers results for the turn in progress, by thread ID.
+        self._answers: dict[str, AnswerResult] = {}
 
     async def start(self) -> None:
         mcp_tools = await self.client.list_tools()
@@ -121,6 +161,18 @@ class ToolAgent:
             )
             for t in mcp_tools
         ]
+        schemas.insert(
+            0,
+            StructuredTool(
+                name=SEARCH_PAPERS,
+                description="Answer a question about the papers with citations: searches "
+                "passages and the knowledge graph, checks the evidence, searches again if "
+                "needed, and writes the answer. Preferred for any question about the content "
+                "of the papers. Call it once per question.",
+                args_schema=SearchPapersArgs,
+                coroutine=unused,
+            ),
+        )
         bound = self.llm.bind_tools(schemas)
         if type(self.llm).__name__ == "ChatBedrockConverse":
             # Bedrock prompt caching: langchain-aws puts cache points after the tools, the
@@ -167,12 +219,33 @@ class ToolAgent:
                 reply = AIMessage(content=text, usage_metadata=reply.usage_metadata)
             return {"messages": [reply]}
 
-        async def tools(state: AgentState) -> dict:
+        async def tools(state: AgentState, config) -> dict:
             last = state["messages"][-1]
+            thread_id = config["configurable"]["thread_id"]
             out, found, calls = [], {}, []
+            answered = False
             for call in last.tool_calls:
                 t0 = time.perf_counter()
                 record = {"name": call["name"], "args": call["args"]}
+                if call["name"] == SEARCH_PAPERS:
+                    if answered or self.research is None:
+                        record["error"] = "skipped" if answered else "search_papers is off"
+                        content = f"Error: {record['error']}"
+                    else:
+                        try:
+                            question = str(call["args"].get("question", "")).strip()
+                            answer = await asyncio.to_thread(self.research, question)
+                            self._answers[thread_id] = answer
+                            answered = True
+                            record["passages"] = len(answer.retrieved)
+                            content = f"Answered from {len(answer.retrieved)} passages."
+                        except Exception as e:  # the model sees the error and can try again
+                            record["error"] = f"{type(e).__name__}: {e}"
+                            content = f"Error: {e}"
+                    record["seconds"] = round(time.perf_counter() - t0, 2)
+                    calls.append(record)
+                    out.append(ToolMessage(content=content, tool_call_id=call["id"]))
+                    continue
                 try:
                     result = await self.client.call_tool(call["name"], call["args"])
                     data = result.structured_content
@@ -195,18 +268,30 @@ class ToolAgent:
                 "passages": found,
                 "seen": new_ids,
                 "calls": calls,
+                "answered": answered,
             }
+
+        def reply(state: AgentState, config) -> dict:
+            """search_papers' answer, as the turn's final message for later turns."""
+            answer = self._answers[config["configurable"]["thread_id"]]
+            text = "The corpus does not support an answer." if answer.refused else answer.answer
+            return {"messages": [AIMessage(text)]}
 
         def route(state: AgentState) -> str:
             last = state["messages"][-1]
             return "tools" if isinstance(last, AIMessage) and last.tool_calls else END
 
+        def after_tools(state: AgentState) -> str:
+            return "reply" if state.get("answered") else "agent"
+
         g = StateGraph(AgentState)
         g.add_node("agent", agent)
         g.add_node("tools", tools)
+        g.add_node("reply", reply)
         g.add_edge(START, "agent")
         g.add_conditional_edges("agent", route, {"tools": "tools", END: END})
-        g.add_edge("tools", "agent")
+        g.add_conditional_edges("tools", after_tools, {"reply": "reply", "agent": "agent"})
+        g.add_edge("reply", END)
         self.graph = g.compile(checkpointer=MemorySaver())
 
     async def ask(self, message: str, thread_id: str) -> AnswerResult:
@@ -218,7 +303,7 @@ class ToolAgent:
         prior_seen = len(before.values.get("seen", [])) if before.values else 0
         t0 = time.perf_counter()
         state = await self.graph.ainvoke(
-            {"messages": [("human", message)], "tool_calls": 0}, config=config
+            {"messages": [("human", message)], "tool_calls": 0, "answered": False}, config=config
         )
         seconds = round(time.perf_counter() - t0, 2)
         turn = state["messages"][prior_messages:]
@@ -234,12 +319,22 @@ class ToolAgent:
             writes = ("cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
             cache["cache_write"] += sum(details.get(k, 0) for k in writes)
         usage |= cache  # input_tokens includes the cached tokens
+        calls = state.get("calls", [])[prior_calls:]
+        answer = self._answers.pop(thread_id, None)
+        if state.get("answered") and answer is not None:
+            # search_papers wrote the answer; keep its trace and add the chat model's.
+            trace = {
+                "tool_calls": calls,
+                "standalone": answer.question,
+                **answer.trace,
+                "chat_llm": {"model": self.llm_id, "usage": usage},
+                "seconds": {**answer.trace.get("seconds", {}), "total": seconds},
+            }
+            answer.question, answer.trace = message, trace
+            return answer
         trace = {
-            "retrieval": {
-                "strategy": "agent_tools",
-                "tool_calls": state.get("calls", [])[prior_calls:],
-                "hits": state.get("seen", [])[prior_seen:],
-            },
+            "tool_calls": calls,
+            "retrieval": {"strategy": "agent_tools", "hits": state.get("seen", [])[prior_seen:]},
             "llm": {"model": self.llm_id, "usage": usage},
             "seconds": {"total": seconds},
         }
@@ -332,7 +427,7 @@ async def finalize(
     warnings = []
     if invalid:
         warnings.append(f"removed citations to passages no tool returned: {sorted(set(invalid))}")
-    if not citations and trace["retrieval"]["tool_calls"]:
+    if not citations and retrieved:  # metadata and counts have no passages to cite
         warnings.append("the answer cites no passages")
     return AnswerResult(
         question, "agent_tools", answer, False, citations, retrieved, warnings, trace
@@ -341,11 +436,17 @@ async def finalize(
 
 @asynccontextmanager
 async def open_agent(
-    config: Config, llm: BaseChatModel, llm_id: str, *, transport: str = "stdio", corpus=None
+    config: Config,
+    llm: BaseChatModel,
+    llm_id: str,
+    *,
+    transport: str = "stdio",
+    corpus=None,
+    research: Callable[[str], AnswerResult] | None = None,
 ):
     """An agent connected to the MCP server: "stdio" starts `research_agent.py mcp` as a
     subprocess; "memory" runs the same server in this process (corpus lets tests pass
-    fakes)."""
+    fakes). research backs search_papers (see make_research)."""
     if transport == "stdio":
         target = StdioTransport(
             command=sys.executable, args=[str(REPO_ROOT / "research_agent.py"), "mcp"]
@@ -357,13 +458,13 @@ async def open_agent(
     else:
         raise ValueError(f"unknown transport {transport!r}")
     async with Client(target) as client:
-        agent = ToolAgent(llm, llm_id, client)
+        agent = ToolAgent(llm, llm_id, client, research)
         await agent.start()
         yield agent
 
 
 class SyncAgent:
-    """The async agent behind a plain function call, for the CLI and eval.
+    """The async agent behind a plain function call, for the CLI and the API.
 
     Keeps one event loop and one MCP connection open for its lifetime."""
 
@@ -394,3 +495,27 @@ class SyncAgent:
 
 def new_thread() -> str:
     return uuid.uuid4().hex
+
+
+def make_research(config: Config, store, emb, search) -> Callable[[str], AnswerResult]:
+    """search_papers: the agent_pipeline strategy (retrieval, then the answer step)."""
+    from .answer import ask
+    from .models import chat_model, model_id
+
+    answer_llm = chat_model(config, "answer")
+    agent_llm = chat_model(config, "agent")
+
+    def research(question: str) -> AnswerResult:
+        return ask(
+            question,
+            store=store,
+            emb=emb,
+            llm=answer_llm,
+            llm_id=model_id(config.models.answer),
+            top_k=config.retrieval.top_k,
+            strategy="agent_pipeline",
+            agent_llm=agent_llm,
+            search=search,
+        )
+
+    return research

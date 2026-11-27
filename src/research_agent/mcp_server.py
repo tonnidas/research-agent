@@ -99,7 +99,12 @@ def build_server(config: Config, corpus: tools.Corpus | None = None) -> FastMCP:
     @mcp.tool(annotations=READ_ONLY)
     def get_neighborhood(entity_id: str, label: str, hops: int = 1) -> dict:
         """An entity's graph neighborhood (hops 1 to 3): nodes, and edges with the chunk_ids
-        that state them. Take entity_id and label from find_entity."""
+        and an evidence snippet that state them. Take entity_id and label from find_entity.
+
+        Warning: results can be very large. hops=1 is about 3k to 13k tokens; hops=2 is
+        about 30k to 50k tokens (400 to 480 edges), because shared datasets and baselines
+        connect to most papers; hops=3 is larger still. Use hops=1 unless you need paths
+        through neighbors, and prefer search_passages for questions about what papers say."""
         return tools.get_neighborhood(c.get(), entity_id, label, hops)
 
     return mcp

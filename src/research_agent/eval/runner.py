@@ -24,7 +24,7 @@ from .judge import judge_answer
 from .metrics import mean, percentile, recall_at_k, reciprocal_rank
 from .report import render_report
 
-IMPLEMENTED_STRATEGIES = ("vector", "graph", "hybrid", "agent_pipeline", "agent_tools")
+IMPLEMENTED_STRATEGIES = ("vector", "graph", "hybrid", "agent_pipeline")
 RECALL_K = 5
 JUDGE_SAMPLE_SIZE = 20
 SEED = 0
@@ -49,21 +49,17 @@ def _load_chunks(ws: Workspace) -> dict[str, list[dict]]:
 
 def _evaluate_one(q: Question, strategy: str, chunks_by_paper, deps) -> dict:
     t0 = time.perf_counter()
-    if strategy == "agent_tools":
-        # Each question gets a fresh session, so no history carries over.
-        result = deps["tool_agent"]().ask(q.question)
-    else:
-        result = ask(
-            q.question,
-            store=deps["store"],
-            emb=deps["emb"],
-            llm=deps["answer_llm"],
-            llm_id=deps["answer_id"],
-            top_k=deps["top_k"],
-            strategy=strategy,
-            agent_llm=deps.get("agent_llm"),
-            search=deps.get("search"),
-        )
+    result = ask(
+        q.question,
+        store=deps["store"],
+        emb=deps["emb"],
+        llm=deps["answer_llm"],
+        llm_id=deps["answer_id"],
+        top_k=deps["top_k"],
+        strategy=strategy,
+        agent_llm=deps.get("agent_llm"),
+        search=deps.get("search"),
+    )
     answer_seconds = time.perf_counter() - t0
     retrieved = [h.id for h in result.retrieved]
     gold, missing = resolve_gold(q, chunks_by_paper)
@@ -217,26 +213,6 @@ def run_eval(
         "search": search,
         "top_k": config.retrieval.top_k,
     }
-    # agent_tools talks to the MCP server in memory, over the same store and search.
-    opened: list = []
-
-    def tool_agent():
-        if not opened:
-            from ..agent_tools import SyncAgent
-            from ..tools import Corpus
-
-            opened.append(
-                SyncAgent(
-                    config,
-                    agent_llm,
-                    model_id(config.models.agent),
-                    transport="memory",
-                    corpus=Corpus(store, emb, search or Search()),
-                )
-            )
-        return opened[0]
-
-    deps["tool_agent"] = tool_agent
     started = datetime.now(UTC)
     records = []
     if resume is not None:
@@ -260,24 +236,20 @@ def run_eval(
     done = {(r["strategy"], r["id"]) for r in records}
     total = len(questions) * len(strategies)
     # Rewrite the kept records, so a cut-off last line does not stay in the file.
-    try:
-        with (run_dir / "results.jsonl").open("w") as out:
-            for r in records:
-                out.write(json.dumps(r, ensure_ascii=False) + "\n")
-            out.flush()
-            for strategy in strategies:
-                for q in questions:
-                    if (strategy, q.id) in done:
-                        continue
-                    if on_progress:
-                        on_progress(len(records) + 1, total, f"{strategy} {q.id}")
-                    record = _evaluate_one(q, strategy, chunks_by_paper, deps)
-                    records.append(record)
-                    out.write(json.dumps(record, ensure_ascii=False) + "\n")
-                    out.flush()
-    finally:
-        for agent in opened:
-            agent.close()
+    with (run_dir / "results.jsonl").open("w") as out:
+        for r in records:
+            out.write(json.dumps(r, ensure_ascii=False) + "\n")
+        out.flush()
+        for strategy in strategies:
+            for q in questions:
+                if (strategy, q.id) in done:
+                    continue
+                if on_progress:
+                    on_progress(len(records) + 1, total, f"{strategy} {q.id}")
+                record = _evaluate_one(q, strategy, chunks_by_paper, deps)
+                records.append(record)
+                out.write(json.dumps(record, ensure_ascii=False) + "\n")
+                out.flush()
 
     summary = summarize(records)
     extraction = None

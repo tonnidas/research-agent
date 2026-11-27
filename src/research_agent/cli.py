@@ -254,7 +254,7 @@ def chat() -> None:
     """Chat with the agent: it decides when to search the papers (agent_tools)."""
     from datetime import UTC, datetime
 
-    from .agent_tools import SyncAgent, new_thread
+    from .agent_tools import SyncAgent, make_research, new_thread
     from .chat import COMMANDS, parse_command
 
     ws = current_workspace()
@@ -280,7 +280,16 @@ def chat() -> None:
         console.print(f"Saved {path}")
 
     console.print("Starting the MCP server...")
-    with SyncAgent(config, llm, model_id(config.models.agent), transport="stdio") as agent:
+    with (
+        GraphStore.connect(config) as store,
+        SyncAgent(
+            config,
+            llm,
+            model_id(config.models.agent),
+            transport="stdio",
+            research=make_research(config, store, embedder(config), Search.from_config(config)),
+        ) as agent,
+    ):
         console.print("Chat with the agent. Type a question, /help for commands.")
         last = None
         while True:
@@ -300,7 +309,7 @@ def chat() -> None:
                 except Exception as e:  # a model or MCP failure ends the turn, not the chat
                     console.print(f"[red]{type(e).__name__}: {e}[/red]")
                     continue
-                for call in last.trace["retrieval"]["tool_calls"]:
+                for call in last.trace["tool_calls"]:
                     args = ", ".join(f"{k}={v!r}" for k, v in call["args"].items())
                     note = f" error: {call['error']}" if "error" in call else ""
                     console.print(f"[dim]- {call['name']}({args}){note}[/dim]", highlight=False)
@@ -469,7 +478,7 @@ def eval_cmd(
                     answer_llm=None if extraction_only else chat_model(config, "answer"),
                     judge_llm=None if extraction_only else chat_model(config, "judge"),
                     agent_llm=chat_model(config, "agent")
-                    if {"graph", "hybrid", "agent_pipeline", "agent_tools"} & set(chosen)
+                    if {"graph", "hybrid", "agent_pipeline"} & set(chosen)
                     else None,
                     search=None if extraction_only else Search.from_config(config),
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),

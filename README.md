@@ -10,8 +10,9 @@ says the papers do not support an answer.
 ```text
 data/corpus/*.pdf --> parse --> chunk --> embed --> extract --> resolve --> Neo4j
                                                                             |
-question --> retrieve (vector + keyword + graph) --> rerank <---------------+
-         --> answer with citations, or a refusal
+message --> chat agent --search_papers--> agent_pipeline retrieval <--------+
+                                          (vector + keyword + graph, rerank)
+                                      --> answer with citations, or a refusal
 ```
 
 ## Project Layout
@@ -26,11 +27,10 @@ research_agent/
 ├── src/research_agent/
 │   ├── cli.py             # every command
 │   ├── pipeline/          # parse, chunk, embed, metadata, extract, resolve
-│   ├── retrieval/         # passage search, graph retrieval, fusion, citations
+│   ├── retrieval/         # passage search, graph retrieval, fusion, agent_pipeline
 │   ├── answer.py          # answer generation and citation checks
-│   ├── agent_pipeline.py  # agent_pipeline strategy: fixed LangGraph pipeline
-│   ├── agent_tools.py     # agent_tools: tool-calling chat agent over MCP
-│   ├── chat.py            # chat session
+│   ├── agent_tools.py     # chat agent: search_papers plus the MCP tools
+│   ├── chat.py            # chat slash commands
 │   ├── eval/              # benchmark and report
 │   ├── api/               # FastAPI service
 │   ├── tools.py           # corpus search and read functions (the MCP tools)
@@ -142,7 +142,7 @@ The MCP client starts it; it opens no network port.
 | `list_papers()` | Every paper with title, year, venue, and authors |
 | `get_paper(paper_id)` | Metadata, sections, and in-corpus citations |
 | `find_entity(name)` | An entity by name or alias, plus close matches |
-| `get_neighborhood(entity_id, label, hops)` | Nodes and edges with evidence chunk IDs |
+| `get_neighborhood(entity_id, label, hops)` | Nodes and edges with evidence (hops=2: 30k to 50k tokens) |
 
 For example, in `~/.kiro/settings/mcp.json` (or Claude Desktop's config):
 

@@ -78,7 +78,7 @@ def library(api: ApiClient) -> None:
 
 def show_answer(answer: dict) -> None:
     """One agent reply: its tool calls, the answer or refusal, sources, and trace."""
-    for call in answer["trace"].get("retrieval", {}).get("tool_calls", []):
+    for call in answer["trace"].get("tool_calls", []):
         args = ", ".join(f"{k}={v!r}" for k, v in call["args"].items())
         st.caption(f"{call['name']}({args})")
     if answer["refused"]:

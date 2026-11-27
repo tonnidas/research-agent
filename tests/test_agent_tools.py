@@ -3,7 +3,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from test_tools import Emb, Store
 
 from research_agent import tools
-from research_agent.agent_tools import FORCE_ANSWER, MAX_TOOL_CALLS, SyncAgent
+from research_agent.agent_tools import FORCE_ANSWER, MAX_TOOL_CALLS, SEARCH_PAPERS, SyncAgent
+from research_agent.answer import AnswerResult, Citation
 from research_agent.config import Config
 from research_agent.retrieval.search import Search
 
@@ -33,10 +34,12 @@ def tool_call(name, i=1, **args):
 def make_agent():
     opened = []
 
-    def make(*replies):
+    def make(*replies, research=None):
         llm = ScriptedChat(*replies)
         corpus = tools.Corpus(Store(), Emb(), Search())
-        agent = SyncAgent(Config(), llm, "fake/llm", transport="memory", corpus=corpus)
+        agent = SyncAgent(
+            Config(), llm, "fake/llm", transport="memory", corpus=corpus, research=research
+        )
         opened.append(agent)
         return agent, llm
 
@@ -56,7 +59,7 @@ def test_searches_then_answers_with_numbered_citations(make_agent):
     assert [c.chunk_id for c in r.citations] == ["p1:1:0", "p1:5:0"]
     assert r.citations[0].pages == "pp. 2-3" and not r.refused and r.warnings == []
     assert [h.id for h in r.retrieved] == ["p1:1:0", "p1:5:0"]
-    call = r.trace["retrieval"]["tool_calls"][0]
+    call = r.trace["tool_calls"][0]
     assert call["name"] == "search_passages" and call["passages"] == 2
     # The tool result reached the model as a tool message.
     assert any(isinstance(m, ToolMessage) and "p1:1:0" in m.content for m in llm.calls[1])
@@ -84,7 +87,7 @@ def test_refusal_and_small_talk(make_agent):
     assert refused.refused and refused.citations == []
     hello = agent.ask("hello")
     assert not hello.refused and hello.warnings == []
-    assert hello.trace["retrieval"]["tool_calls"] == []
+    assert hello.trace["tool_calls"] == []
 
 
 def test_tool_limit_forces_an_answer(make_agent):
@@ -92,7 +95,7 @@ def test_tool_limit_forces_an_answer(make_agent):
     agent, llm = make_agent(*calls, AIMessage("NOT_SUPPORTED. Nothing found."))
     r = agent.ask("q")
     assert r.refused
-    assert len(r.trace["retrieval"]["tool_calls"]) == MAX_TOOL_CALLS
+    assert len(r.trace["tool_calls"]) == MAX_TOOL_CALLS
     last = llm.calls[-1][-1]
     assert isinstance(last, HumanMessage) and last.content == FORCE_ANSWER
 
@@ -104,7 +107,7 @@ def test_session_memory_and_tool_errors(make_agent):
         AIMessage("You asked about a missing passage."),
     )
     first = agent.ask("Read passage missing:0:0", thread_id="t1")
-    assert "error" in first.trace["retrieval"]["tool_calls"][0]
+    assert "error" in first.trace["tool_calls"][0]
     assert any(isinstance(m, ToolMessage) and m.content.startswith("Error") for m in llm.calls[1])
     agent.ask("What did I just ask?", thread_id="t1")
     humans = [m.content for m in llm.calls[-1] if m.type == "human"]
@@ -132,3 +135,33 @@ def test_long_tool_results_never_drop_the_question(make_agent, monkeypatch):
     # Turn 2 sees turn 1 as a question-and-answer pair, without its tool messages.
     assert [m.type for m in llm.calls[2]] == ["system", "human", "ai", "human"]
     assert not llm.calls[2][2].tool_calls
+
+
+def test_search_papers_answers_the_turn_without_another_chat_call(make_agent):
+    asked = []
+
+    def research(question):
+        asked.append(question)
+        cite = Citation(1, "p1:5:0", "p1", "Title", "Sec", "p. 5", "BGRL uses WikiCS.")
+        trace = {"retrieval": {"strategy": "agent_pipeline"}, "agent": {"tokens": 10}}
+        return AnswerResult(
+            question, "agent_pipeline", "BGRL uses WikiCS [1].", False, [cite], [], trace=trace
+        )
+
+    agent, llm = make_agent(
+        tool_call(SEARCH_PAPERS, question="Which datasets does BGRL evaluate on?"),
+        AIMessage("You asked about BGRL's datasets."),
+        research=research,
+    )
+    r = agent.ask("Which ones does it use?", thread_id="t")
+    assert llm.tool_names[0] == SEARCH_PAPERS
+    assert asked == ["Which datasets does BGRL evaluate on?"]
+    assert r.answer == "BGRL uses WikiCS [1]." and r.question == "Which ones does it use?"
+    assert r.trace["standalone"] == "Which datasets does BGRL evaluate on?"
+    assert r.trace["tool_calls"][0]["name"] == SEARCH_PAPERS
+    assert len(llm.calls) == 1  # the answer came from search_papers, not the chat model
+    agent.ask("What did I ask?", thread_id="t")
+    # The next turn sees the search_papers answer as the previous reply.
+    assert [m.content for m in llm.calls[1] if m.type == "ai" and not m.tool_calls] == [
+        "BGRL uses WikiCS [1]."
+    ]

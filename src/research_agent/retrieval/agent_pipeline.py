@@ -1,26 +1,27 @@
-"""agent_pipeline: a fixed LangGraph pipeline that plans retrieval and checks its evidence.
+"""agent_pipeline retrieval: a fixed LangGraph pipeline that plans retrieval and checks
+its evidence. It returns passages and graph facts; answer.ask writes the answer.
 
-classify -> plan -> retrieve -> check_evidence --enough--> answer
+classify -> plan -> retrieve -> check_evidence --enough--> passages
                        ^              |
-                       +-- replan ----+--still missing after MAX_REPLANS--> refuse
+                       +-- replan ----+--still missing after MAX_REPLANS--> not enough
 """
 
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from .answer import AnswerResult, finalize, generate_answer
-from .db import ChunkHit, GraphStore
-from .models import Embedder
-from .retrieval.evidence import format_evidence
-from .retrieval.graph import Fact, graph_retrieve, render_facts
-from .retrieval.hybrid import rrf
-from .retrieval.search import Search
+from ..db import ChunkHit, GraphStore
+from ..models import Embedder
+from .evidence import format_evidence
+from .graph import Fact, graph_retrieve, render_facts
+from .hybrid import rrf
+from .search import Search
 
 MAX_REPLANS = 2
 # Extra vector queries the evidence check may ask for in one replan.
@@ -109,7 +110,7 @@ def build_agent(
     top_k: int,
     search: Search | None = None,
 ):
-    """Compile the agent graph. The answer step runs after the graph, in run_agent."""
+    """Compile the pipeline graph. pipeline_retrieve runs it."""
     search = search or Search()
 
     def passages(query: str, k: int) -> list[ChunkHit]:
@@ -248,26 +249,35 @@ def build_agent(
     return g.compile()
 
 
-def run_agent(
+@dataclass
+class PipelineResult:
+    hits: list[ChunkHit]
+    # Graph facts whose passages are among the hits, as text for the answer prompt.
+    facts: list[str]
+    paths: list[str]
+    # False when check_evidence never passed; the caller refuses without answering.
+    enough: bool
+    retrieval: dict = field(default_factory=dict)
+    tokens: int = 0
+    seconds: float = 0.0
+
+
+def pipeline_retrieve(
     question: str,
     *,
     store: GraphStore,
     emb: Embedder,
-    llm: BaseChatModel,
-    llm_id: str,
     agent_llm: BaseChatModel,
     top_k: int,
     search: Search | None = None,
-) -> AnswerResult:
-    """Plan and check retrieval with the agent, then answer or refuse."""
+) -> PipelineResult:
+    """Plan and check retrieval with the agent model; no answer."""
     t0 = time.perf_counter()
     search = search or Search()
     agent = build_agent(store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search)
     state: AgentState = agent.invoke({"question": question})
     hits = state.get("hits", [])
     facts = render_facts(state.get("facts", []), hits)
-    t1 = time.perf_counter()
-
     retrieval = {
         "strategy": "agent_pipeline",
         "top_k": top_k,
@@ -282,23 +292,12 @@ def run_agent(
         "search": search.describe(),
         "hits": [h.id for h in hits],
     }
-    agent_tokens = state.get("tokens", 0)
-    if not state.get("enough"):
-        # The evidence check never passed: refuse without calling the answer model.
-        trace = {
-            "retrieval": retrieval,
-            "agent": {"tokens": agent_tokens, "refused_by": "check_evidence"},
-            "seconds": {"retrieval": round(t1 - t0, 2), "answer": 0.0},
-        }
-        generated = {"text": "", "refused": True, "usage": {}}
-        return finalize(question, "agent_pipeline", hits, generated, trace, state.get("paths", []))
-
-    generated = generate_answer(question, hits, llm, facts)
-    t2 = time.perf_counter()
-    trace = {
-        "retrieval": retrieval,
-        "agent": {"tokens": agent_tokens},
-        "llm": {"model": llm_id, "usage": generated["usage"]},
-        "seconds": {"retrieval": round(t1 - t0, 2), "answer": round(t2 - t1, 2)},
-    }
-    return finalize(question, "agent_pipeline", hits, generated, trace, state.get("paths", []))
+    return PipelineResult(
+        hits=hits,
+        facts=facts,
+        paths=state.get("paths", []),
+        enough=bool(state.get("enough")),
+        retrieval=retrieval,
+        tokens=state.get("tokens", 0),
+        seconds=round(time.perf_counter() - t0, 2),
+    )

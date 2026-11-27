@@ -136,9 +136,9 @@ and `mcp` (not `status` or `ui`), before any other work.
 
 ## Strategies (eval)
 
-`eval` compares five strategies on the same questions. `agent_tools` is the
-Chat agent (Chat step 3). The other four (`vector`, `graph`, `hybrid`,
-`agent_pipeline`) run these steps:
+`eval` compares four strategies on the same questions: `vector`, `graph`,
+`hybrid`, and `agent_pipeline`. Each runs the steps below. The chat agent's
+`search_papers` tool runs the `agent_pipeline` strategy (Chat step 3).
 
 1. **Retrieve,** depending on the strategy:
    - **Passage search** (used by `vector`, `hybrid`, and `agent_pipeline`):
@@ -173,36 +173,45 @@ Chat agent (Chat step 3). The other four (`vector`, `graph`, `hybrid`,
 3. **Check:** the app removes citations outside the 8 passages and labels such
    as `[Graph facts]`, warns about uncited sentences, and maps each [n] to its
    paper, section, pages, and chunk ID.
-6. It prints the graph paths, the answer, and the numbered sources, then
-   exits.
 
 ## Chat
 
-1. The user runs `chat`. The app starts the MCP server
-   (`research_agent.py mcp`) as a subprocess over stdio, builds the agent
-   model client, and shows a `>` prompt.
+1. The user runs `chat`. The app connects to Neo4j, builds the model clients,
+   starts the MCP server (`research_agent.py mcp`) as a subprocess over
+   stdio, and shows a `>` prompt.
 2. The user types a message.
 3. The `agent_tools` LangGraph agent runs one turn:
 
    ```text
-   START --> agent (LLM with MCP tools) --tool calls--> tools (MCP) --> agent --> ... --> END
+   START --> agent --search_papers--> tools --> reply --> END
+               |  ^
+               |  +--other MCP tools--> tools
+               +--no tool call--> END
    ```
 
-   - The LLM decides whether to call tools, which ones, and when it has
-     enough. Messages such as greetings or thanks need no tools.
-   - It sees the current turn in full, plus earlier turns as question and
-     answer pairs trimmed to about 24,000 tokens, so follow-ups such as
-     "they" need no rewrite step.
+   - **`search_papers(question)`** (preferred; runs in the app, not on the
+     MCP server): the LLM rewrites the message into a standalone question
+     from the conversation, and the app runs the `agent_pipeline` strategy
+     on it (Strategies steps 1 to 3). That answer is the turn's reply; the
+     chat LLM never sees the passages.
+   - **The 9 MCP tools,** for quick lookups (paper metadata, counts with
+     `run_cypher`, an entity's neighbors, a named passage): the results go
+     back to the LLM, which writes the reply citing `[chunk_id]`.
+   - Messages such as greetings or thanks need no tools.
+   - The LLM sees the current turn in full, plus earlier turns as question
+     and answer pairs trimmed to about 24,000 tokens.
    - After 6 tool calls in a turn, the app tells it to answer from what it
      has.
    - On Bedrock, prompt caching lets each call in a turn read the previous
      call's prompt from cache.
-4. The app checks the answer: `[chunk_id]` citations become [1], [2], and
-   citations to passages that no tool returned are removed with a warning.
-   A reply starting with `NOT_SUPPORTED` is a refusal.
+4. For replies the LLM writes, the app checks the answer: `[chunk_id]`
+   citations become [1], [2], and citations to passages that no tool
+   returned are removed with a warning. A reply starting with
+   `NOT_SUPPORTED` is a refusal. Replies from `search_papers` were already
+   checked in Strategies step 3.
 5. The app prints one line per tool call, for example
-   `- search_passages(query='GRACE augmentations', k=8)`, then the answer
-   and sources, and goes back to step 2.
+   `- search_papers(question='Which datasets does BGRL evaluate on?')`, then
+   the answer and sources, and goes back to step 2.
 6. At any prompt the user can type:
    - `/why`: the last trace (tool calls, tokens, cache reads and writes).
    - `/sources`: the full text of the cited passages.
@@ -227,8 +236,8 @@ Chat agent (Chat step 3). The other four (`vector`, `graph`, `hybrid`,
 1. The user runs `eval`, optionally with `--strategies`, `--sample`, or
    `--resume <run-id>`.
 2. For each question in `data/eval/questions.jsonl` and each strategy, the app
-   runs Strategies steps 1 to 3, or one Chat turn in a new session for
-   `agent_tools`.
+   runs Strategies steps 1 to 3. The chat agent is not evaluated; on
+   standalone questions its `search_papers` runs `agent_pipeline`.
 3. **Scoring:**
    - It matches each gold quote to `Chunk` IDs and computes R@5 and MRR on the
      retrieved passages.
@@ -290,6 +299,9 @@ Chat agent (Chat step 3). The other four (`vector`, `graph`, `hybrid`,
    - `list_papers()` and `get_paper(paper_id)`: paper metadata, authors,
      section titles, and in-corpus citations (CITES).
    - `find_entity(name)` and `get_neighborhood(entity_id, label, hops)`:
-     entity lookup and its edges with evidence chunk IDs.
+     entity lookup and its edges with evidence chunk IDs. The tool
+     description warns that results are large: about 3k to 13k tokens at
+     `hops=1` and 30k to 50k at `hops=2`, because shared datasets and
+     baselines connect to most papers.
 4. The reranker is the only model call in the server; the other tools read
    Neo4j only.
