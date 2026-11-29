@@ -88,6 +88,44 @@ def test_init_builds_and_status_reports(ready, monkeypatch, sample_pdf):
     assert "2010.13902" in result.output
 
 
+def test_init_lightrag_indexes_after_the_build(ready, monkeypatch, sample_pdf):
+    import research_agent.pipeline.run as run_module
+    import research_agent.retrieval.lightrag as lightrag_module
+
+    store = FakeStore()
+    monkeypatch.setattr(run_module.GraphStore, "connect", classmethod(lambda cls, c: store))
+    monkeypatch.setattr(run_module, "embedder", lambda c: FakeEmbedder())
+    monkeypatch.setattr(run_module, "OpenAlexClient", lambda mailto=None: FakeOpenAlex())
+    monkeypatch.setattr(run_module, "chat_model", lambda c, role: FakeExtractor())
+    monkeypatch.setattr(cli, "embedder", lambda c: FakeEmbedder())
+    monkeypatch.setattr(cli, "chat_model", lambda c, role: FakeExtractor())
+    events = []
+
+    class FakeIndex:
+        def __init__(self, ws, llm, emb):
+            events.append("open")
+
+        def chunks(self):
+            return [{"id": "x:1:0", "text": "t"}]
+
+        def build(self):
+            events.append("build")
+            return {"seconds": 0.1, "calls": 2, "input_tokens": 10, "output_tokens": 5}
+
+        def close(self):
+            events.append("close")
+
+    monkeypatch.setattr(lightrag_module, "LightRAGIndex", FakeIndex)
+    (ready / "data" / "corpus").mkdir()
+    sample_pdf.rename(ready / "data" / "corpus" / sample_pdf.name)
+    assert runner.invoke(app, ["init"]).exit_code == 0
+    assert events == []  # off unless asked for
+    result = runner.invoke(app, ["init", "--lightrag"])
+    assert result.exit_code == 0, result.output
+    assert events == ["open", "build", "close"]
+    assert "LightRAG done" in result.output and "2 LLM calls" in result.output
+
+
 def test_status_needs_the_data_dir():
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 1

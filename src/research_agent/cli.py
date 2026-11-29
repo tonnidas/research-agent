@@ -72,6 +72,12 @@ def init(
         help=f"Rerun one stage and the ones after it: {', '.join(STAGES + CORPUS_STAGES)}.",
     ),
     limit: int | None = typer.Option(None, "--limit", min=1, help="Process only the first N."),
+    lightrag: bool = typer.Option(
+        False,
+        "--lightrag",
+        help="Also index the chunks into the LightRAG baseline for eval "
+        "(about two extractor LLM calls per chunk).",
+    ),
 ) -> None:
     """Build the graph and index for data/corpus/ (data/ must exist)."""
     ws = current_workspace()
@@ -103,6 +109,28 @@ def init(
     _print_build_report(report)
     if report.failed:
         raise typer.Exit(code=1)
+    if lightrag:
+        _build_lightrag(ws, config)
+
+
+def _build_lightrag(ws: Workspace, config) -> None:
+    """Index every chunk LightRAG does not have yet into data/lightrag/. Resumable."""
+    from .retrieval.lightrag import LightRAGIndex, index_dir
+
+    try:
+        index = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
+    except (ImportError, ModelError) as e:
+        console.print(f"[red]LightRAG: {e}[/red] Install it with: pip install -e '.[lightrag]'")
+        raise typer.Exit(code=1) from e
+    try:
+        console.print(f"LightRAG: indexing {len(index.chunks())} chunks into {index_dir(ws)}...")
+        report = index.build()
+    finally:
+        index.close()
+    console.print(
+        f"LightRAG done in {report['seconds']} s: {report['calls']} LLM calls, "
+        f"{report['input_tokens']} input and {report['output_tokens']} output tokens."
+    )
 
 
 @app.command()
@@ -268,7 +296,9 @@ def eval_cmd(
 
             lightrag = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
             if not lightrag.is_built():
-                console.print("No LightRAG index yet. Run `python research_agent.py lightrag`.")
+                console.print(
+                    "No LightRAG index yet. Run `python research_agent.py init --lightrag`."
+                )
                 raise typer.Exit(code=1)
         with GraphStore.connect(config) as store:
             if store.embedding_meta() is None:
@@ -353,33 +383,6 @@ def eval_cmd(
     for w in run.warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(w)}", highlight=False)
     console.print(f"Report: {run.run_dir / 'report.md'}")
-
-
-@app.command()
-def lightrag() -> None:
-    """Build the LightRAG baseline index in data/lightrag/ for `eval --strategies lightrag`.
-
-    LightRAG extracts its own graph with the extractor model: about two LLM calls per
-    chunk. Resumable: a rerun continues where it stopped."""
-    from .retrieval.lightrag import LightRAGIndex, index_dir
-
-    ws = current_workspace()
-    config = _load_workspace_config(ws)
-    _preflight(ws, config)
-    try:
-        index = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
-    except ModelError as e:
-        console.print(f"[red]{e}[/red]")
-        raise typer.Exit(code=1) from e
-    try:
-        console.print(f"Indexing {len(index.chunks())} chunks into {index_dir(ws)}...")
-        report = index.build()
-    finally:
-        index.close()
-    console.print(
-        f"Done in {report['seconds']} s: {report['calls']} LLM calls, "
-        f"{report['input_tokens']} input and {report['output_tokens']} output tokens."
-    )
 
 
 @app.command()
