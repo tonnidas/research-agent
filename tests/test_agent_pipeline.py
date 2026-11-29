@@ -124,17 +124,23 @@ def test_replans_with_followup_queries_then_answers(retrieval):
     assert "v2:1:0" in {h.id for h in result.retrieved}
 
 
-def test_refuses_without_answer_call_when_evidence_never_suffices(retrieval):
+def test_failed_evidence_check_still_lets_the_answer_model_decide(retrieval):
     missing = {"enough": False, "missing": "topic absent", "queries": ["x"]}
-    agent_llm = ScriptedAgent(
-        _Classification=[classification("lookup")],
-        _EvidenceCheck=[missing] * (MAX_REPLANS + 1),
-    )
-    result, llm = run(agent_llm)
-    assert result.refused and result.citations == []
-    assert agent_llm.calls.count("_EvidenceCheck") == MAX_REPLANS + 1
-    assert llm.calls == []  # the answer model is never called
-    assert result.trace["agent"]["refused_by"] == "check_evidence"
+
+    def agent():
+        return ScriptedAgent(
+            _Classification=[classification("lookup")],
+            _EvidenceCheck=[missing] * (MAX_REPLANS + 1),
+        )
+
+    first = agent()
+    refused, llm = run(first, reply="NOT_SUPPORTED")
+    assert first.calls.count("_EvidenceCheck") == MAX_REPLANS + 1
+    assert len(llm.calls) == 1  # the best passages still reach the answer model
+    assert refused.refused and refused.citations == []
+    assert refused.trace["agent"]["evidence_enough"] is False
+    answered, _ = run(agent(), reply="Partly answered [1].")
+    assert not answered.refused and answered.citations
 
 
 def test_ask_auto_needs_the_agent_model():

@@ -148,20 +148,13 @@ def ask(
         p = pipeline_retrieve(
             question, store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search
         )
-        if not p.enough:
-            # The evidence check never passed: refuse without calling the answer model.
-            trace = {
-                "retrieval": p.retrieval,
-                "agent": {"tokens": p.tokens, "refused_by": "check_evidence"},
-                "seconds": {"retrieval": p.seconds, "answer": 0.0},
-            }
-            generated = {"text": "", "refused": True, "usage": {}}
-            return finalize(question, strategy, p.hits, generated, trace, p.paths)
+        # Even when the evidence check never passed, the answer model gets the best
+        # passages: it answers what they support or replies NOT_SUPPORTED.
         t1 = time.perf_counter()
         generated = generate_answer(question, p.hits, llm, p.facts)
         trace = {
             "retrieval": p.retrieval,
-            "agent": {"tokens": p.tokens},
+            "agent": {"tokens": p.tokens, "evidence_enough": p.enough},
             "llm": {"model": llm_id, "usage": generated["usage"]},
             "seconds": {"retrieval": p.seconds, "answer": round(time.perf_counter() - t1, 2)},
         }

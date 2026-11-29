@@ -55,9 +55,12 @@ Set override only when the default is clearly wrong for this question, and say w
 CHECK_PROMPT = """You decide whether the numbered passages contain enough information to \
 answer the question with citations. Judge only the passages, not your own knowledge.
 
-If they are enough, set enough to true. If not, say briefly what is missing and give up to \
-two short search queries that would find it. A question the corpus cannot answer at all \
-(its topic is absent from the passages) is not enough."""
+Set enough to true when the passages answer the main point of the question, even if some \
+details are missing. Something no passage mentions counts as not reported; do not ask for \
+evidence that a paper does not do something. If the passages miss the main point, say \
+briefly what is missing and give up to two short search queries that would find it. A \
+question the corpus cannot answer at all (its topic is absent from the passages) is not \
+enough."""
 
 
 class _Classification(BaseModel):
