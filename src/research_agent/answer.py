@@ -126,7 +126,7 @@ def ask(
     """
     search = search or Search()
     if strategy == "lightrag":
-        # lightrag is a retrieval.lightrag_baseline.LightRAGIndex.
+        # lightrag is a retrieval.lightrag.LightRAGIndex.
         if lightrag is None:
             raise ValueError("the lightrag strategy needs the LightRAG index")
         t0 = time.perf_counter()

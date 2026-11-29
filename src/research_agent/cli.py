@@ -264,7 +264,7 @@ def eval_cmd(
     lightrag = None
     try:
         if "lightrag" in chosen:
-            from .retrieval.lightrag_baseline import LightRAGIndex
+            from .retrieval.lightrag import LightRAGIndex
 
             lightrag = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
             if not lightrag.is_built():
@@ -361,7 +361,7 @@ def lightrag() -> None:
 
     LightRAG extracts its own graph with the extractor model: about two LLM calls per
     chunk. Resumable: a rerun continues where it stopped."""
-    from .retrieval.lightrag_baseline import LightRAGIndex, index_dir
+    from .retrieval.lightrag import LightRAGIndex, index_dir
 
     ws = current_workspace()
     config = _load_workspace_config(ws)
