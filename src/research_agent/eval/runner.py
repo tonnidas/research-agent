@@ -24,7 +24,7 @@ from .judge import judge_answer
 from .metrics import mean, percentile, recall_at_k, reciprocal_rank
 from .report import render_report
 
-IMPLEMENTED_STRATEGIES = ("vector", "graph", "hybrid", "agent_pipeline")
+IMPLEMENTED_STRATEGIES = ("vector", "graph", "hybrid", "agent_pipeline", "lightrag")
 RECALL_K = 5
 JUDGE_SAMPLE_SIZE = 20
 SEED = 0
@@ -59,6 +59,7 @@ def _evaluate_one(q: Question, strategy: str, chunks_by_paper, deps) -> dict:
         strategy=strategy,
         agent_llm=deps.get("agent_llm"),
         search=deps.get("search"),
+        lightrag=deps.get("lightrag"),
     )
     answer_seconds = time.perf_counter() - t0
     retrieved = [h.id for h in result.retrieved]
@@ -177,6 +178,7 @@ def run_eval(
     judge_llm: BaseChatModel | None,
     agent_llm: BaseChatModel | None = None,
     search: Search | None = None,
+    lightrag=None,
     on_progress: Callable[[int, int, str], None] | None = None,
     gold_edges_path: Path | None = None,
     extraction_only: bool = False,
@@ -190,7 +192,7 @@ def run_eval(
     unknown = [s for s in strategies if s not in IMPLEMENTED_STRATEGIES]
     if unknown:
         raise ValueError(
-            f"strategies not implemented yet: {', '.join(unknown)} "
+            f"unknown strategies: {', '.join(unknown)} "
             f"(available: {', '.join(IMPLEMENTED_STRATEGIES)})"
         )
     if extraction_only:
@@ -211,6 +213,7 @@ def run_eval(
         "judge_llm": judge_llm,
         "agent_llm": agent_llm,
         "search": search,
+        "lightrag": lightrag,
         "top_k": config.retrieval.top_k,
     }
     started = datetime.now(UTC)

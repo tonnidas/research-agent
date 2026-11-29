@@ -115,6 +115,7 @@ def ask(
     strategy: str = "vector",
     agent_llm: BaseChatModel | None = None,
     search: Search | None = None,
+    lightrag=None,
 ) -> AnswerResult:
     """Retrieve with the given strategy and answer with citations.
 
@@ -124,6 +125,23 @@ def ask(
     no reranker).
     """
     search = search or Search()
+    if strategy == "lightrag":
+        # lightrag is a retrieval.lightrag_baseline.LightRAGIndex.
+        if lightrag is None:
+            raise ValueError("the lightrag strategy needs the LightRAG index")
+        t0 = time.perf_counter()
+        hits, retrieval = lightrag.retrieve(store, question, top_k)
+        t1 = time.perf_counter()
+        generated = generate_answer(question, hits, llm)
+        trace = {
+            "retrieval": retrieval,
+            "llm": {"model": llm_id, "usage": generated["usage"]},
+            "seconds": {
+                "retrieval": round(t1 - t0, 2),
+                "answer": round(time.perf_counter() - t1, 2),
+            },
+        }
+        return finalize(question, strategy, hits, generated, trace, [])
     if strategy == "agent_pipeline":
         if agent_llm is None:
             raise ValueError("agent_pipeline needs the agent model")

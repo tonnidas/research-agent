@@ -31,6 +31,8 @@ dependencies = [
 [project.optional-dependencies]
 # Other chat providers: install their LangChain package, e.g. pip install langchain-openai.
 bedrock = ["langchain-aws>=1.0"]
+# The LightRAG baseline (eval --strategies lightrag).
+lightrag = ["lightrag-hku>=1.5.8"]
 ui = ["streamlit>=1.40", "gradio>=5"]
 dev = [
     "pytest>=8",

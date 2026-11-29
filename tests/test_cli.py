@@ -92,10 +92,3 @@ def test_status_needs_the_data_dir():
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 1
     assert "mkdir -p data/corpus" in result.output
-
-
-def test_stub_commands_exit_not_implemented(ready):
-    for args in (["eval", "--strategies", "vector,lightrag"],):
-        result = runner.invoke(app, args)
-        assert result.exit_code == 2, args
-        assert "Not implemented" in result.output

@@ -55,11 +55,6 @@ def _load_env() -> None:
     load_dotenv(REPO_ROOT / ".env", override=False)
 
 
-def _not_implemented(milestone: str) -> None:
-    console.print(f"[yellow]Not implemented yet ({milestone}).[/yellow]")
-    raise typer.Exit(code=2)
-
-
 def _load_workspace_config(ws: Workspace):
     try:
         return load_config(ws.config_path)
@@ -262,18 +257,19 @@ def eval_cmd(
 ) -> None:
     """Run the benchmark and write a report."""
     chosen = [s.strip() for s in strategies.split(",") if s.strip()]
-    pending = [s for s in chosen if s not in IMPLEMENTED_STRATEGIES]
-    if pending:
-        console.print(
-            f"[yellow]Not implemented yet: {', '.join(pending)}.[/yellow] "
-            f"Available: {', '.join(IMPLEMENTED_STRATEGIES)} (lightrag M11)."
-        )
-        raise typer.Exit(code=2)
     ws = current_workspace()
     config = _load_workspace_config(ws)
     _preflight(ws, config)
     questions_path = questions or ws.data_dir / "eval" / "questions.jsonl"
+    lightrag = None
     try:
+        if "lightrag" in chosen:
+            from .retrieval.lightrag_baseline import LightRAGIndex
+
+            lightrag = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
+            if not lightrag.is_built():
+                console.print("No LightRAG index yet. Run `python research_agent.py lightrag`.")
+                raise typer.Exit(code=1)
         with GraphStore.connect(config) as store:
             if store.embedding_meta() is None:
                 console.print("No embeddings yet. Run init first.")
@@ -293,6 +289,7 @@ def eval_cmd(
                     if {"graph", "hybrid", "agent_pipeline"} & set(chosen)
                     else None,
                     search=None if extraction_only else Search.from_config(config),
+                    lightrag=lightrag,
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),
                     extraction_only=extraction_only,
                     resume=ws.data_dir / "eval" / "runs" / resume if resume else None,
@@ -300,6 +297,9 @@ def eval_cmd(
     except (StoreError, ModelError, DatasetError, ValueError) as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=1) from e
+    finally:
+        if lightrag is not None:
+            lightrag.close()
 
     table = Table(show_header=True, header_style="bold")
     for col in (
@@ -353,6 +353,33 @@ def eval_cmd(
     for w in run.warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(w)}", highlight=False)
     console.print(f"Report: {run.run_dir / 'report.md'}")
+
+
+@app.command()
+def lightrag() -> None:
+    """Build the LightRAG baseline index in data/lightrag/ for `eval --strategies lightrag`.
+
+    LightRAG extracts its own graph with the extractor model: about two LLM calls per
+    chunk. Resumable: a rerun continues where it stopped."""
+    from .retrieval.lightrag_baseline import LightRAGIndex, index_dir
+
+    ws = current_workspace()
+    config = _load_workspace_config(ws)
+    _preflight(ws, config)
+    try:
+        index = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
+    except ModelError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from e
+    try:
+        console.print(f"Indexing {len(index.chunks())} chunks into {index_dir(ws)}...")
+        report = index.build()
+    finally:
+        index.close()
+    console.print(
+        f"Done in {report['seconds']} s: {report['calls']} LLM calls, "
+        f"{report['input_tokens']} input and {report['output_tokens']} output tokens."
+    )
 
 
 @app.command()

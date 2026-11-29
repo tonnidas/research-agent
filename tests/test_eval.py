@@ -219,15 +219,15 @@ def test_run_eval_end_to_end(tmp_path, fake_store, fake_embedder):
     assert run3.summary["vector"]["overall"]["questions"] == 2
 
 
-def test_unimplemented_strategy_rejected(tmp_path):
+def test_unknown_strategy_rejected(tmp_path):
     ws = Workspace(tmp_path)
     ws.data_dir.mkdir(parents=True, exist_ok=True)
     ws.ensure_subdirs()
-    with pytest.raises(ValueError, match="not implemented"):
+    with pytest.raises(ValueError, match="unknown strategies"):
         run_eval(
             ws,
             Config(),
-            strategies=["lightrag"],
+            strategies=["bogus"],
             questions_path=tmp_path / "q.jsonl",
             sample=None,
             store=None,
