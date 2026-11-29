@@ -16,8 +16,7 @@ from .config import ConfigError, load_config
 from .db import GraphStore, StoreError
 from .eval.dataset import DatasetError
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
-from .models import ModelError, chat_model, embedder
-from .pipeline.run import (
+from .ingest.run import (
     CORPUS_STAGES,
     STAGES,
     BuildError,
@@ -25,9 +24,10 @@ from .pipeline.run import (
     paper_statuses,
     section_kind_counts,
 )
-from .pipeline.run import (
+from .ingest.run import (
     sync as run_sync,
 )
+from .models import ModelError, chat_model, embedder
 from .retrieval.search import Search
 from .workspace import REPO_ROOT, Workspace, current_workspace
 

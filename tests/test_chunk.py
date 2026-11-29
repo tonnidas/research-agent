@@ -1,7 +1,7 @@
 import pytest
 
-from research_agent.pipeline.chunk import chunk_paper, count_tokens
-from research_agent.pipeline.parse import Paragraph, ParsedPaper, Section
+from research_agent.ingest.chunk import chunk_paper, count_tokens
+from research_agent.ingest.parse import Paragraph, ParsedPaper, Section
 
 SENTENCE = "Graph views share structure across augmentations. "
 

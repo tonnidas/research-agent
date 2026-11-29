@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from research_agent.pipeline import metadata as md
-from research_agent.pipeline.metadata import (
+from research_agent.ingest import metadata as md
+from research_agent.ingest.metadata import (
     MetadataError,
     OpenAlexClient,
     PaperMetadata,
@@ -10,7 +10,7 @@ from research_agent.pipeline.metadata import (
     parse_work,
     title_similarity,
 )
-from research_agent.pipeline.parse import ParsedPaper
+from research_agent.ingest.parse import ParsedPaper
 
 # Shape of an OpenAlex /works response, trimmed to the selected fields.
 WORK = {

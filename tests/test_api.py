@@ -10,7 +10,7 @@ from research_agent.api.app import Services, create_app
 from research_agent.checks import CheckResult
 from research_agent.config import Config
 from research_agent.db import ChunkHit
-from research_agent.pipeline.run import BuildReport
+from research_agent.ingest.run import BuildReport
 from research_agent.workspace import Workspace
 
 LOCAL = "http://127.0.0.1:8000"

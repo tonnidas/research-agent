@@ -343,7 +343,7 @@ class FakeExtractor:
         self.fail_after: int | None = None
 
     def with_structured_output(self, schema, method=None):
-        from research_agent.pipeline.resolve import _Decision
+        from research_agent.ingest.resolve import _Decision
 
         if schema is _Decision:
             return _FixedDecision(self.merge_decision)
@@ -352,7 +352,7 @@ class FakeExtractor:
     merge_decision = False
 
     def invoke(self, messages):
-        from research_agent.pipeline.extract import _Extraction
+        from research_agent.ingest.extract import _Extraction
 
         if self.fail_after is not None and self.calls >= self.fail_after:
             raise RuntimeError("extractor unavailable")
@@ -384,7 +384,7 @@ class _FixedDecision:
         self.calls = 0
 
     def invoke(self, messages):
-        from research_agent.pipeline.resolve import _Decision
+        from research_agent.ingest.resolve import _Decision
 
         self.calls += 1
         return _Decision(same=self.same)

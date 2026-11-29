@@ -71,7 +71,7 @@ def test_init_stage_embed_allows_an_index_mismatch(ready, monkeypatch):
 
 
 def test_init_builds_and_status_reports(ready, monkeypatch, sample_pdf):
-    import research_agent.pipeline.run as run_module
+    import research_agent.ingest.run as run_module
 
     store = FakeStore()
     monkeypatch.setattr(run_module.GraphStore, "connect", classmethod(lambda cls, c: store))
@@ -89,7 +89,7 @@ def test_init_builds_and_status_reports(ready, monkeypatch, sample_pdf):
 
 
 def test_init_lightrag_indexes_after_the_build(ready, monkeypatch, sample_pdf):
-    import research_agent.pipeline.run as run_module
+    import research_agent.ingest.run as run_module
     import research_agent.retrieval.lightrag as lightrag_module
 
     store = FakeStore()

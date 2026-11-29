@@ -1,7 +1,7 @@
 import pytest
 from conftest import LOREM, make_pdf
 
-from research_agent.pipeline.parse import (
+from research_agent.ingest.parse import (
     ParsedPaper,
     _join_lines,
     classify_section,

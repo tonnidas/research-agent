@@ -1,5 +1,5 @@
-from research_agent.pipeline.extract import ChunkExtraction, Entity, Relation, entity_id
-from research_agent.pipeline.resolve import (
+from research_agent.ingest.extract import ChunkExtraction, Entity, Relation, entity_id
+from research_agent.ingest.resolve import (
     abbreviation_pairs,
     apply,
     best_long_form,
@@ -74,7 +74,7 @@ class _Judge:
         return self
 
     def invoke(self, messages):
-        from research_agent.pipeline.resolve import _Decision
+        from research_agent.ingest.resolve import _Decision
 
         self.calls += 1
         return _Decision(same=self.same)
@@ -128,7 +128,7 @@ def test_identity_keeps_every_name():
 
 
 def test_family_variants_are_not_sent_to_the_llm():
-    from research_agent.pipeline.resolve import is_family_variant
+    from research_agent.ingest.resolve import is_family_variant
 
     assert is_family_variant("GCA", "GCA–T")
     assert is_family_variant("ProGCL", "ProGCLweight")

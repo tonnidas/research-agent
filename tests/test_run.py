@@ -5,7 +5,7 @@ from conftest import FakeEmbedder, FakeExtractor, FakeStore, make_pdf, paper_pag
 
 from research_agent.config import Config, ModelRef
 from research_agent.db import EmbeddingMeta
-from research_agent.pipeline.run import BuildError, build, paper_statuses
+from research_agent.ingest.run import BuildError, build, paper_statuses
 from research_agent.workspace import Manifest, Workspace
 
 ALL = {"parse": 2, "chunk": 2, "embed": 2, "metadata": 2, "extract": 2}
@@ -152,7 +152,7 @@ def test_removed_file_shows_missing(ws, run):
 
 
 def test_interrupted_build_resumes(ws, run, monkeypatch):
-    import research_agent.pipeline.run as run_module
+    import research_agent.ingest.run as run_module
 
     real = run_module.chunk_paper
     calls = {"n": 0}
@@ -339,7 +339,7 @@ def test_resolution_disabled_keeps_every_name(ws, run):
 def test_sync_removes_deleted_files_and_builds_new_ones(
     ws, fake_store, fake_embedder, fake_openalex, fake_extractor
 ):
-    from research_agent.pipeline.run import sync
+    from research_agent.ingest.run import sync
     from research_agent.workspace import cache_name
 
     factories = dict(

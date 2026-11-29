@@ -85,7 +85,7 @@ class Workspace:
         return path.relative_to(self.data_dir).as_posix()
 
     def clear_build_cache(self) -> None:
-        """Remove the manifest and pipeline caches. Graph data is not touched."""
+        """Remove the manifest and ingest caches. Graph data is not touched."""
         self.manifest_path.unlink(missing_ok=True)
         for d in (self.parsed_dir, self.chunks_dir):
             shutil.rmtree(d, ignore_errors=True)
@@ -116,7 +116,7 @@ def write_json_atomic(path: Path, data) -> None:
 
 
 class Manifest:
-    """Per-file content hash and completed pipeline stages.
+    """Per-file content hash and completed ingest stages.
 
     Shape: {"version": 1, "papers": {"corpus/x.pdf": {"sha256", "paper_id",
     "stages": {"parse": {"fingerprint", "completed_at"}}, "stats": {...}, "error"}}}

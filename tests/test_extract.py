@@ -1,5 +1,5 @@
 from research_agent.eval.extraction import GoldEdge, score_extraction
-from research_agent.pipeline.extract import ChunkExtraction, _Extraction, entity_id, validate
+from research_agent.ingest.extract import ChunkExtraction, _Extraction, entity_id, validate
 
 TEXT = (
     "We propose GRACE, which builds on DGI and relies on contrastive learning. "
@@ -160,7 +160,7 @@ class _Flaky:
 
 
 def test_malformed_output_retried_once_then_skipped():
-    from research_agent.pipeline.extract import extract_chunk
+    from research_agent.ingest.extract import extract_chunk
 
     chunk = {"id": "p:1:0", "section_title": "1 Intro", "text": TEXT}
     ok = extract_chunk(_Flaky(failures=1), chunk, "p", TITLE)

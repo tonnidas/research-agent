@@ -11,7 +11,7 @@ from neo4j.exceptions import AuthError, ServiceUnavailable
 from neo4j.graph import Node, Path, Relationship
 
 from .config import Config
-from .pipeline.extract import ENTITY_TYPES, PAPER, SIGNATURES
+from .ingest.extract import ENTITY_TYPES, PAPER, SIGNATURES
 
 VECTOR_INDEX = "chunk_embedding"
 # Lucene full-text index on chunk text, for keyword (BM25) search.

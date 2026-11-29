@@ -25,7 +25,7 @@ research_agent/
 ├── docker-compose.yml     # Neo4j
 ├── src/research_agent/
 │   ├── cli.py             # every command
-│   ├── pipeline/          # parse, chunk, embed, metadata, extract, resolve
+│   ├── ingest/            # parse, chunk, embed, metadata, extract, resolve
 │   ├── retrieval/         # passage search, graph retrieval, fusion, agent_pipeline, LightRAG
 │   ├── answer.py          # answer generation and citation checks
 │   ├── agent_tools.py     # chat agent: search_papers plus the MCP tools
@@ -111,7 +111,7 @@ python research_agent.py serve                 # API and web UI: http://127.0.0.
 
 | Command | What it does |
 |---|---|
-| `init` | Build or resume the pipeline for `data/corpus/`; `--lightrag` also builds the LightRAG baseline for eval. |
+| `init` | Run or resume the ingest of `data/corpus/`; `--lightrag` also builds the LightRAG baseline for eval. |
 | `sync` | Apply added, changed, or removed PDFs. |
 | `status` | Per-paper build status and counts. |
 | `eval` | Run the benchmark in `data/eval/` and write a report. |

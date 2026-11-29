@@ -1,7 +1,7 @@
 """lightrag strategy: the LightRAG baseline (HKUDS, lightrag-hku) for eval.
 
 LightRAG builds its own entity graph and vector stores in data/lightrag/ from the same
-passages as our pipeline. Each of our chunks goes in as one LightRAG document whose
+passages as our ingest step. Each of our chunks goes in as one LightRAG document whose
 file_path is our chunk ID; chunks are under LightRAG's 1,200-token chunk size, so it
 keeps each one whole, and its retrieved chunks map back to ours. Its LLM calls use the
 extractor model and its embeddings our embedder, so it runs on any configured provider.

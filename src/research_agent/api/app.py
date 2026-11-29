@@ -28,9 +28,9 @@ from ..chat import ChatHistory
 from ..checks import run_checks
 from ..config import Config
 from ..db import GraphStore, StoreError
+from ..ingest.run import BuildError, paper_statuses
+from ..ingest.run import sync as run_sync
 from ..models import ModelError, chat_model, model_id
-from ..pipeline.run import BuildError, paper_statuses
-from ..pipeline.run import sync as run_sync
 from ..workspace import Workspace
 from .jobs import JobBusy, Jobs
 from .schemas import (
