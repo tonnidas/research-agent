@@ -242,7 +242,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
      - `vector`: passage search.
      - `graph`: graph search.
      - `hybrid`: both, merged by RRF.
-     - `agent_pipeline`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice) or refuses.
+     - `agent_pipeline`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice); either way the answer step gets the best passages and may reply `NOT_SUPPORTED`.
      - `lightrag`: the LightRAG baseline (HKUDS `lightrag-hku`), indexed by Init step 11. Each of our chunks is one LightRAG document, so its results map back to our chunks. It retrieves in LightRAG's `mix` mode (its graph plus vector search, no reranking); steps 2 and 3 are the same as for the other strategies.
    - **Rerank:** Cohere Rerank 3.5 on Bedrock scores the question against up to 50 candidates and keeps the top 8.
 2. **Answer:** one LLM call (answer model: Claude Sonnet 5.5) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
