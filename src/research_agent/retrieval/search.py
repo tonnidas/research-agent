@@ -3,18 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Protocol
 
 from ..config import Config
 from ..db import ChunkHit, GraphStore
 from ..models import Embedder, ModelError
 from .hybrid import rrf
-
-
-class Reranker(Protocol):
-    id: str
-
-    def scores(self, query: str, texts: list[str]) -> list[float]: ...
 
 
 class BedrockReranker:
@@ -53,7 +46,7 @@ class BedrockReranker:
         return out
 
 
-def make_reranker(config: Config) -> Reranker | None:
+def make_reranker(config: Config) -> BedrockReranker | None:
     ref = config.retrieval.reranker
     if ref is None:
         return None
@@ -65,7 +58,7 @@ class Search:
     """How passages are found and ordered; built once from config."""
 
     keyword: bool = True
-    reranker: Reranker | None = None
+    reranker: BedrockReranker | None = None
     candidates: int = 50
 
     @classmethod
