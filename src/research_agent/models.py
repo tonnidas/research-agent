@@ -3,8 +3,6 @@ provider, a model, and params for the provider's model class."""
 
 from __future__ import annotations
 
-from typing import Protocol
-
 from langchain_core.language_models import BaseChatModel
 
 from .config import Config, ModelRef
@@ -39,17 +37,7 @@ def chat_model(config: Config, role: str) -> BaseChatModel:
         raise ModelError(f"{model_id(ref)}: {e}") from e
 
 
-class Embedder(Protocol):
-    id: str
-
-    def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
-
-    def embed_query(self, text: str) -> list[float]: ...
-
-    def dimension(self) -> int: ...
-
-
-class LangChainEmbedder:
+class Embedder:
     """Wraps a LangChain embeddings client and applies model-specific prefixes."""
 
     def __init__(self, client, model: str, id_: str):
@@ -82,4 +70,4 @@ def embedder(config: Config) -> Embedder:
         client = init_embeddings(ref.model, provider=ref.provider, **ref.params)
     except (ImportError, ValueError) as e:
         raise ModelError(f"{model_id(ref)}: {e}") from e
-    return LangChainEmbedder(client, ref.model, model_id(ref))
+    return Embedder(client, ref.model, model_id(ref))

@@ -2,7 +2,7 @@ from conftest import FakeLLM
 
 from research_agent.answer import NOT_SUPPORTED, ask
 from research_agent.db import EmbeddingMeta
-from research_agent.models import LangChainEmbedder
+from research_agent.models import Embedder
 from research_agent.retrieval.evidence import check_citations, format_evidence
 
 
@@ -124,7 +124,7 @@ class RecordingClient:
 
 def test_embedder_applies_prefixes_and_batches():
     client = RecordingClient()
-    emb = LangChainEmbedder(client, "nomic-embed-text", "ollama/nomic-embed-text")
+    emb = Embedder(client, "nomic-embed-text", "ollama/nomic-embed-text")
     emb.embed_documents([f"t{i}" for i in range(40)])
     assert [len(b) for b in client.batches] == [32, 8]
     assert client.batches[0][0] == "search_document: t0"
@@ -135,5 +135,5 @@ def test_embedder_applies_prefixes_and_batches():
 
 def test_embedder_without_known_prefix():
     client = RecordingClient()
-    LangChainEmbedder(client, "other-model", "ollama/other-model").embed_query("q")
+    Embedder(client, "other-model", "ollama/other-model").embed_query("q")
     assert client.batches == [["q"]]
