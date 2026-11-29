@@ -1,66 +1,90 @@
-"""Gradio chat demo: cited answers with a collapsible trace. Calls the local API."""
+"""Gradio graph explorer: find an entity, see its neighborhood, read an edge's evidence.
+
+Calls the local API, like the Streamlit app's Explore page.
+"""
 
 from __future__ import annotations
 
-import json
+import html
 
 import gradio as gr
 
+from research_agent.explore import neighborhood_from_dict, to_html
 from research_agent.ui.client import ApiClient, ApiError
 
-
-def format_answer(answer: dict) -> str:
-    """Markdown for one answer: text, or the refusal, then numbered sources."""
-    if answer["refused"]:
-        text = "_The corpus does not support an answer._"
-    else:
-        text = answer["answer"]
-    sources = [
-        f"[{c['number']}] {c['paper_title']} | {c['section_title']} | {c['pages']}"
-        for c in answer["citations"]
-    ]
-    if sources:
-        text += "\n\n**Sources**\n\n" + "\n".join(f"- {s}" for s in sources)
-    return text
+# Passages shown per edge, as on the Streamlit Explore page.
+EVIDENCE_PER_EDGE = 3
 
 
-def respond(api: ApiClient, message: str, chat: list[dict], session_id: str | None):
-    """One chat turn. chat holds what is shown; the API keeps the conversation by session_id."""
-    message = (message or "").strip()
-    if not message:
-        return "", chat, session_id, "{}"
+def graph_frame(doc: str) -> str:
+    """The pyvis page in an iframe: gr.HTML does not run the page's own scripts."""
+    return (
+        f'<iframe srcdoc="{html.escape(doc, quote=True)}" '
+        'style="width:100%;height:620px;border:0"></iframe>'
+    )
+
+
+def explore(api: ApiClient, name: str, hops: int):
+    """(heading, graph HTML, edge choices, edges) for an entity name."""
+    name = (name or "").strip()
+    empty = gr.update(choices=[], value=None)
+    if not name:
+        return "", "", empty, {}
     try:
-        answer = api.chat(message, session_id)
+        found = api.search_entities(name)
+        entity = found["match"]
+        if entity is None:
+            names = ", ".join(e["name"] for e in found["others"]) or "none"
+            return f"No entity named {name!r}. Close matches: {names}", "", empty, {}
+        nb = neighborhood_from_dict(api.neighborhood(entity["id"], entity["label"], int(hops)))
     except ApiError as e:
-        reply = f"Error: {e}"
-        trace = "{}"
-    else:
-        session_id = answer["session_id"]
-        reply = format_answer(answer)
-        trace = json.dumps(answer["trace"], indent=2)
-    chat = chat + [
-        {"role": "user", "content": message},
-        {"role": "assistant", "content": reply},
-    ]
-    return "", chat, session_id, trace
+        return f"Error: {e}", "", empty, {}
+    edges = {
+        f"{nb.nodes[e.start]['name']} -{e.type}-> {nb.nodes[e.end]['name']}": e.chunk_ids
+        for e in nb.edges
+    }
+    heading = (
+        f"### {entity['name']} ({entity['label']})\n\n{len(nb.nodes)} nodes, {len(nb.edges)} edges"
+    )
+    first = next(iter(edges), None)
+    return heading, graph_frame(to_html(nb)), gr.update(choices=list(edges), value=first), edges
+
+
+def evidence(api: ApiClient, edge: str | None, edges: dict) -> str:
+    """Markdown with the passages that state one edge."""
+    if not edge or edge not in edges:
+        return ""
+    parts = []
+    for cid in edges[edge][:EVIDENCE_PER_EDGE]:
+        try:
+            chunk = api.chunk(cid)
+        except ApiError as e:
+            parts.append(f"{cid}: {e}")
+            continue
+        parts.append(
+            f"**{chunk['paper_title']} | p. {chunk['page_start']}** ({cid})\n\n{chunk['text']}"
+        )
+    return "\n\n---\n\n".join(parts)
 
 
 def build(api: ApiClient) -> gr.Blocks:
     with gr.Blocks(title="research_agent", analytics_enabled=False) as demo:
-        gr.Markdown("## research_agent\nAsk about the papers in the corpus. Answers cite passages.")
-        chatbot = gr.Chatbot(height=500)
-        box = gr.Textbox(placeholder="Ask a question", label="Question")
-        session = gr.State(None)
-        with gr.Accordion("Trace of the last answer", open=False):
-            trace = gr.Code(language="json", value="{}")
-        clear = gr.Button("New conversation")
+        gr.Markdown("## research_agent\nExplore the knowledge graph built from the papers.")
+        with gr.Row():
+            name = gr.Textbox(label="Entity", placeholder="GRACE, Cora, GCN, ...", scale=3)
+            hops = gr.Slider(1, 3, value=1, step=1, label="Hops", scale=1)
+        heading = gr.Markdown()
+        graph = gr.HTML()
+        edges = gr.State({})
+        edge = gr.Dropdown(choices=[], label="Read the evidence for an edge")
+        passages = gr.Markdown()
 
-        box.submit(
-            lambda m, c, sid: respond(api, m, c, sid),
-            [box, chatbot, session],
-            [box, chatbot, session, trace],
-        )
-        clear.click(lambda: ([], None, "{}"), None, [chatbot, session, trace])
+        def show(n, h):
+            return explore(api, n, h)
+
+        name.submit(show, [name, hops], [heading, graph, edge, edges])
+        hops.release(show, [name, hops], [heading, graph, edge, edges])
+        edge.change(lambda e, es: evidence(api, e, es), [edge, edges], passages)
     return demo
 
 

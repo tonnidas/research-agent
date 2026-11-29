@@ -42,6 +42,7 @@ console = Console()
 
 
 API_HOST = "127.0.0.1"
+API_PORT = 8000
 
 
 class ExportFormat(StrEnum):
@@ -52,6 +53,7 @@ class ExportFormat(StrEnum):
 class UiApp(StrEnum):
     streamlit = "streamlit"
     gradio = "gradio"
+    none = "none"
 
 
 @app.callback()
@@ -550,21 +552,6 @@ def export(fmt: ExportFormat = typer.Option(ExportFormat.csv, "--format")) -> No
 
 
 @app.command()
-def serve(port: int = typer.Option(8000, "--port", min=1, max=65535)) -> None:
-    """Start the local FastAPI service on 127.0.0.1."""
-    import uvicorn
-
-    from .api.app import Services, create_app
-
-    ws = current_workspace()
-    config = _load_workspace_config(ws)
-    _preflight(ws, config)
-    # Loopback only, with no option to widen it: the API has no login (spec 2.4).
-    console.print(f"API docs: http://{API_HOST}:{port}/docs")
-    uvicorn.run(create_app(Services(ws, config)), host=API_HOST, port=port, log_level="info")
-
-
-@app.command()
 def mcp() -> None:
     """Run the MCP server over stdio, for MCP clients such as Kiro or Claude Desktop."""
     import sys
@@ -584,39 +571,96 @@ def mcp() -> None:
 
 
 @app.command()
-def ui(
-    ui_app: UiApp = typer.Option(UiApp.streamlit, "--app"),
-    port: int | None = typer.Option(None, "--port", min=1, max=65535),
-    api_url: str = typer.Option("http://127.0.0.1:8000", "--api-url"),
+def serve(
+    ui: UiApp = typer.Option(UiApp.streamlit, "--ui", help="streamlit, gradio, or none."),
+    port: int = typer.Option(API_PORT, "--port", min=1, max=65535, help="API port."),
+    ui_port: int | None = typer.Option(None, "--ui-port", min=1, max=65535),
 ) -> None:
-    """Start the Streamlit app or the Gradio demo."""
+    """Start the local API and a web UI on 127.0.0.1 (--ui none: the API alone)."""
     import os
     import subprocess
     import sys
 
-    from .ui.client import API_ENV, check_api_url
+    import uvicorn
 
-    try:
-        api_url = check_api_url(api_url)
-    except ValueError as e:
-        console.print(f"[red]{e}[/red]")
-        raise typer.Exit(code=1) from e
-    if ui_app == UiApp.gradio:
-        from .ui.gradio_app import main as gradio_main
+    from .api.app import Services, create_app
+    from .ui.client import API_ENV
 
-        port = port or 7860
-        console.print(f"Gradio demo: http://{API_HOST}:{port} (API {api_url})")
-        gradio_main(api_url, port)
+    ws = current_workspace()
+    config = _load_workspace_config(ws)
+    _preflight(ws, config)
+    # Loopback only, with no option to widen it: the API has no login.
+    if ui == UiApp.none:
+        console.print(f"API docs: http://{API_HOST}:{port}/docs")
+        uvicorn.run(create_app(Services(ws, config)), host=API_HOST, port=port, log_level="info")
         return
-    port = port or 8501
-    app_file = Path(__file__).parent / "ui" / "streamlit_app.py"
-    console.print(f"Streamlit app: http://{API_HOST}:{port} (API {api_url})")
-    # Streamlit binds every interface unless told otherwise.
-    cmd = [
-        sys.executable, "-m", "streamlit", "run", str(app_file),
-        "--server.address", API_HOST,
-        "--server.port", str(port),
-        "--server.headless", "true",
-        "--browser.gatherUsageStats", "false",
-    ]  # fmt: skip
-    raise typer.Exit(subprocess.call(cmd, env={**os.environ, API_ENV: api_url}))
+    server = _start_api(ws, config, port)
+    api_url = f"http://{API_HOST}:{port}"
+    code = 0
+    try:
+        if ui == UiApp.gradio:
+            from .ui.gradio_app import main as gradio_main
+
+            ui_port = ui_port or 7860
+            console.print(f"Gradio graph explorer: http://{API_HOST}:{ui_port}")
+            gradio_main(api_url, ui_port)
+            return
+        ui_port = ui_port or 8501
+        app_file = Path(__file__).parent / "ui" / "streamlit_app.py"
+        console.print(f"Streamlit app: http://{API_HOST}:{ui_port}")
+        # Streamlit binds every interface unless told otherwise. -P keeps the current
+        # directory off sys.path: from the repo root, research_agent.py would shadow the
+        # research_agent package.
+        cmd = [
+            sys.executable, "-P", "-m", "streamlit", "run", str(app_file),
+            "--server.address", API_HOST,
+            "--server.port", str(ui_port),
+            "--server.headless", "true",
+            "--browser.gatherUsageStats", "false",
+        ]  # fmt: skip
+        code = subprocess.call(cmd, env={**os.environ, API_ENV: api_url})
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _stop_api(*server)
+    raise typer.Exit(code)
+
+
+def _start_api(ws: Workspace, config, port: int):
+    """The API in a thread of this process, behind the web UI. Returns (server, thread)."""
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    from .api.app import Services, create_app
+
+    with socket.socket() as probe:
+        if probe.connect_ex((API_HOST, port)) == 0:
+            console.print(
+                f"[red]Port {port} is in use.[/red] Stop the other process, or pass "
+                "--port with a free port."
+            )
+            raise typer.Exit(code=1)
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(Services(ws, config)), host=API_HOST, port=port, log_level="warning"
+        )
+    )
+    thread = threading.Thread(target=server.run, name="api", daemon=True)
+    thread.start()
+    for _ in range(100):  # up to 10 s
+        if server.started:
+            console.print(f"API: http://{API_HOST}:{port} (docs at /docs)")
+            return server, thread
+        if not thread.is_alive():
+            break
+        time.sleep(0.1)
+    console.print("[red]The API did not start.[/red] Run `serve --ui none` to see its error.")
+    raise typer.Exit(code=1)
+
+
+def _stop_api(server, thread) -> None:
+    server.should_exit = True
+    thread.join(timeout=15)

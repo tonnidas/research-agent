@@ -98,12 +98,13 @@ def test_evaluation_page_shows_runs(api):
     assert at.selectbox[0].value.startswith("20261126T074227Z")
 
 
-def test_gradio_turn_keeps_the_session(api):
-    box, chat, sid, trace = gradio_app.respond(api, "Which datasets does GRACE use?", [], None)
-    assert box == ""
-    assert chat[1]["role"] == "assistant" and "GRACE uses Cora [1]." in chat[1]["content"]
-    assert "**Sources**" in chat[1]["content"]
-    assert json.loads(trace)["retrieval"]["strategy"] == "agent_tools"
-    _, chat, again, _ = gradio_app.respond(api, "And GCA?", chat, sid)
-    assert again == sid and len(chat) == 4
+def test_gradio_explore_finds_entity_and_reads_evidence(api):
+    heading, graph, edge, edges = gradio_app.explore(api, "GRACE", 1)
+    assert heading.startswith("### GRACE (Method)")
+    assert "<iframe srcdoc=" in graph
+    assert edge["value"] == "GRACE -EVALUATED_ON-> Cora"
+    text = gradio_app.evidence(api, edge["value"], edges)
+    assert "p1:1:0" in text and "text of p1:1:0" in text
+    missing, _, _, none = gradio_app.explore(api, "Nope", 1)
+    assert missing.startswith("No entity named") and none == {}
     gradio_app.build(api)  # the Blocks layout builds without launching

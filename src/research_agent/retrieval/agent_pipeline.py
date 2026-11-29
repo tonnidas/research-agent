@@ -30,7 +30,7 @@ MAX_FOLLOWUP_QUERIES = 2
 QuestionType = Literal["lookup", "multi_hop", "aggregation", "comparison", "open"]
 Tool = Literal["vector", "graph", "hybrid"]
 
-# Default retrieval per question type (spec section 7). The classifier may override it.
+# Default retrieval per question type. The classifier may override it.
 POLICY: dict[str, str] = {
     "lookup": "vector",
     "open": "vector",
