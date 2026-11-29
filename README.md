@@ -41,7 +41,7 @@ research_agent/
     ├── cache/             # parsed text, chunks, metadata, extractions
     ├── neo4j/             # database files
     ├── eval/              # questions, gold edges, runs
-    └── sessions/          # saved chats
+    └── chat.json          # the chat history (CLI and web)
 ```
 
 ## Setup
@@ -252,7 +252,6 @@ and `mcp` (not `status`), before any other work.
    - `data/cache/parsed/`, `data/cache/chunks/`, `data/cache/metadata/`,
      `data/cache/extraction/`
    - `data/eval/runs/`
-   - `data/sessions/`
 
    (`data/neo4j/` is created by `docker compose up -d`.)
 8. **Any fail:** the app prints every check in a table, then "How to fix" for
@@ -354,9 +353,10 @@ and `mcp` (not `status`), before any other work.
 
 ### Chat
 
-1. The user runs `chat`. The app connects to Neo4j, builds the model clients,
-   starts the MCP server (`research_agent.py mcp`) as a subprocess over
-   stdio, and shows a `>` prompt.
+1. The user runs `chat`. The app prints the saved chat history from
+   `data/chat.json` (no model calls), connects to Neo4j, builds the model
+   clients, starts the MCP server (`research_agent.py mcp`) as a subprocess
+   over stdio, and shows a `>` prompt.
 2. The user types a message.
 3. The `agent_tools` LangGraph agent runs one turn:
 
@@ -376,8 +376,10 @@ and `mcp` (not `status`), before any other work.
      `run_cypher`, an entity's neighbors, a named passage): the results go
      back to the LLM, which writes the reply citing `[chunk_id]`.
    - Messages such as greetings or thanks need no tools.
-   - The LLM sees the current turn in full, plus earlier turns as question
-     and answer pairs trimmed to about 24,000 tokens.
+   - The agent keeps no state between turns: each turn gets the earlier
+     turns from `data/chat.json`. The LLM sees the current turn in full, plus
+     earlier turns as question and answer pairs trimmed to about 24,000
+     tokens.
    - After 6 tool calls in a turn, the app tells it to answer from what it
      has.
    - On Bedrock, prompt caching lets each call in a turn read the previous
@@ -389,15 +391,15 @@ and `mcp` (not `status`), before any other work.
    checked in Strategies step 3.
 5. The app prints one line per tool call, for example
    `- search_papers(question='Which datasets does BGRL evaluate on?')`, then
-   the answer and sources, and goes back to step 2.
+   the answer and sources, saves the turn to `data/chat.json`, and goes back
+   to step 2.
 6. At any prompt the user can type:
    - `/why`: the last trace (tool calls, tokens, cache reads and writes).
    - `/sources`: the full text of the cited passages.
-   - `/new`: save and start a fresh session.
-   - `/save`: save the session.
+   - `/archive`: move the history to `data/chat_archive_<time>.json` and
+     start empty.
    - `/help`: list commands.
-7. On `/exit` or Ctrl-D, the app saves the session as JSON to
-   `data/sessions/` and quits.
+7. On `/exit` or Ctrl-D, the app quits; every turn is already saved.
 
 ### Explore
 
@@ -439,10 +441,12 @@ and `mcp` (not `status`), before any other work.
 2. **Library page:** upload PDFs (`POST /documents` writes to
    `data/corpus/`), click Sync (`POST /sync` runs the Sync steps as a
    background job), and click Refresh (`GET /jobs/{id}`) until it is done.
-3. **Chat page:** type a message (`POST /chat`; later turns send the
-   `session_id` from the first reply). The API runs Chat steps 3 and 4 with
-   the MCP server in the same process. Sessions last until the API stops.
-   The page shows the tool calls, the answer, citations, and the trace.
+3. **Chat page:** the page loads the saved chat history (`GET /chat`), the
+   same one the CLI uses, with tool calls, citations, and traces, and no
+   model calls. Typing a message (`POST /chat`) runs Chat steps 3 and 4
+   with the MCP server in the same process and saves the turn. **Archive
+   chat history** (`POST /chat/archive`) moves the history to
+   `data/chat_archive_<time>.json`.
 4. **Explore page:** type an entity (`/entities/search`, then the
    neighborhood endpoint), see the graph, and read an edge's evidence
    (`/chunks/{id}`).

@@ -24,7 +24,6 @@ DATA_SUBDIRS = (
     "cache/metadata",
     "cache/extraction",
     "eval/runs",
-    "sessions",
 )
 MANIFEST_VERSION = 1
 
@@ -66,8 +65,8 @@ class Workspace:
         return self.data_dir / "cache" / "extraction"
 
     @property
-    def sessions_dir(self) -> Path:
-        return self.data_dir / "sessions"
+    def chat_path(self) -> Path:
+        return self.data_dir / "chat.json"
 
     def ensure_subdirs(self) -> None:
         """Create the subfolders of data/ that the app writes to. data/ must exist."""

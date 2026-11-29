@@ -23,6 +23,7 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ..chat import ChatHistory
 from ..config import Config
 from ..db import GraphStore, StoreError
 from ..doctor import run_checks
@@ -33,8 +34,10 @@ from ..pipeline.run import sync as run_sync
 from ..workspace import Workspace
 from .jobs import JobBusy, Jobs
 from .schemas import (
+    ArchiveOut,
+    ChatHistoryOut,
     ChatRequest,
-    ChatResponse,
+    ChatTurnOut,
     CheckOut,
     DocumentOut,
     EntityOut,
@@ -47,6 +50,13 @@ from .schemas import (
     PaperOut,
     StatusOut,
 )
+
+try:  # Bedrock errors, such as an expired AWS token
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    PROVIDER_ERRORS: tuple[type[Exception], ...] = (BotoCoreError, ClientError)
+except ImportError:
+    PROVIDER_ERRORS = ()
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
@@ -85,13 +95,19 @@ class Services:
     ws: Workspace
     config: Config
     store: GraphStore | None = None
-    # The chat agent (agent_tools.SyncAgent): anything with ask(message, thread_id).
+    # The chat agent (agent_tools.SyncAgent): anything with ask(message, history).
     agent: object | None = None
+    # The shared chat history; None means data/chat.json.
+    history: ChatHistory | None = None
     checks: Callable[[Config], list] = run_checks
     sync: Callable[..., object] = run_sync
     jobs: Jobs = field(default_factory=Jobs)
     # The agent runs on its own event loop, one turn at a time.
     agent_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def __post_init__(self) -> None:
+        if self.history is None:
+            self.history = ChatHistory(self.ws.chat_path)
 
     def get_store(self) -> GraphStore:
         if self.store is None:
@@ -99,7 +115,7 @@ class Services:
         return self.store
 
     def get_agent(self):
-        """agent_tools with the MCP server in this process; one thread per session."""
+        """agent_tools with the MCP server in this process."""
         if self.agent is None:
             from ..agent_tools import SyncAgent, make_research
             from ..models import embedder
@@ -190,18 +206,28 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, "no such job")
         return found
 
-    @app.post("/chat", response_model=ChatResponse)
-    def chat(body: ChatRequest) -> ChatResponse:
-        """One chat turn with agent_tools. Sessions live in memory until the API stops."""
-        from ..agent_tools import new_thread
+    @app.get("/chat", response_model=ChatHistoryOut)
+    def chat_history() -> ChatHistoryOut:
+        """The shared chat history (data/chat.json), oldest turn first."""
+        return ChatHistoryOut(turns=s.history.turns())
 
-        session_id = body.session_id or new_thread()
+    @app.post("/chat", response_model=ChatTurnOut)
+    def chat(body: ChatRequest) -> ChatTurnOut:
+        """One chat turn with agent_tools, appended to the shared history."""
         try:
             with s.agent_lock:
-                result = s.get_agent().ask(body.message, session_id)
-        except (StoreError, ModelError) as e:
-            raise HTTPException(503, str(e)) from e
-        return ChatResponse(session_id=session_id, **result.to_dict())
+                result = s.get_agent().ask(body.message, s.history.pairs())
+                turn = s.history.append(body.message, result)
+        except (StoreError, ModelError, *PROVIDER_ERRORS) as e:
+            raise HTTPException(503, f"{type(e).__name__}: {e}") from e
+        return ChatTurnOut(**turn)
+
+    @app.post("/chat/archive", response_model=ArchiveOut)
+    def chat_archive() -> ArchiveOut:
+        """Move the history to data/chat_archive_<time>.json; the chat starts empty."""
+        with s.agent_lock:
+            path = s.history.archive()
+        return ArchiveOut(archived=s.ws.rel(path) if path else None)
 
     @app.get("/entities/search", response_model=EntitySearchOut)
     def entity_search(q: str = Query(min_length=1, max_length=200)) -> EntitySearchOut:

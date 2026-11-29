@@ -65,21 +65,21 @@ def test_library_page_lists_papers_and_starts_sync(api):
     assert "job" in at.session_state
 
 
-def test_chat_page_shows_answer_citations_and_keeps_the_session(api):
+def test_chat_page_loads_the_history_and_archives_it(api):
     at = app_with(api)
     at.sidebar.radio[0].set_value("Chat").run()
     at.chat_input[0].set_value("Which datasets does GRACE use?").run()
     assert not at.exception
     assert any("GRACE uses Cora" in m.value for m in at.markdown)
     assert any(e.label.startswith("[1] Title") for e in at.expander)
-    sid = at.session_state["session_id"]
-    at.chat_input[0].set_value("And GCA?").run()
-    assert not at.exception
-    assert at.session_state["session_id"] == sid
-    assert [t["message"] for t in at.session_state["turns"]] == [
-        "Which datasets does GRACE use?",
-        "And GCA?",
-    ]
+    # A fresh page (a refresh) shows the saved turn without asking again.
+    again = app_with(api)
+    again.sidebar.radio[0].set_value("Chat").run()
+    assert any("Which datasets does GRACE use?" in m.value for m in again.markdown)
+    assert any("GRACE uses Cora" in m.value for m in again.markdown)
+    next(b for b in again.button if b.label == "Archive chat history").click().run()
+    assert not again.exception
+    assert api.chat_history() == []
 
 
 def test_explore_page_finds_entity_and_reads_evidence(api):

@@ -50,7 +50,7 @@ def test_init_creates_subfolders_only(ready):
     result = runner.invoke(app, ["init"])
     assert result.exit_code == 0, result.output
     assert "No PDFs" in result.output
-    for sub in ("corpus", "cache/parsed", "cache/chunks", "eval/runs", "sessions"):
+    for sub in ("corpus", "cache/parsed", "cache/chunks", "eval/runs"):
         assert (ready / "data" / sub).is_dir()
     assert (ready / "config.yaml").read_text() == "chunking: {target_tokens: 300}\n"
 

@@ -6,14 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SESSION_ID = r"^[A-Za-z0-9_-]{1,64}$"
-
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
-    session_id: str | None = Field(
-        None, pattern=SESSION_ID, description="Omit to start a new session."
-    )
 
 
 class CitationOut(BaseModel):
@@ -38,8 +33,7 @@ class ChunkOut(BaseModel):
     score: float = 0.0
 
 
-class ChatResponse(BaseModel):
-    session_id: str
+class ChatAnswer(BaseModel):
     question: str
     answer: str
     refused: bool
@@ -47,6 +41,20 @@ class ChatResponse(BaseModel):
     retrieved: list[ChunkOut]
     warnings: list[str]
     trace: dict
+
+
+class ChatTurnOut(BaseModel):
+    at: str
+    message: str
+    answer: ChatAnswer
+
+
+class ChatHistoryOut(BaseModel):
+    turns: list[ChatTurnOut]
+
+
+class ArchiveOut(BaseModel):
+    archived: str | None = Field(description="The archive file, or null if there was no history.")
 
 
 class CheckOut(BaseModel):

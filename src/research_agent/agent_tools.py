@@ -12,7 +12,8 @@ never sees the passages. The other tools come from the MCP server (over stdio, o
 memory for tests) for quick lookups; for those, the chat LLM writes the answer itself and
 finalize() checks its [chunk_id] citations.
 
-A checkpointer keeps one thread per chat session.
+The agent keeps no state between turns: each turn gets the earlier turns as
+(message, reply) pairs, from the shared chat history (chat.ChatHistory).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -35,11 +36,10 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately, trim_messages
 from langchain_core.tools import StructuredTool
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import BaseModel, Field
 
-from .answer import NOT_SUPPORTED, AnswerResult, Citation
+from .answer import NOT_SUPPORTED, REFUSED_REPLY, AnswerResult, Citation
 from .config import Config
 from .db import ChunkHit
 from .workspace import REPO_ROOT
@@ -103,7 +103,7 @@ FORCE_ANSWER = (
 class AgentState(MessagesState):
     # Tool calls in the current turn; the caller resets it to 0 for each new message.
     tool_calls: int
-    # Every passage a tool returned in this session, by chunk ID.
+    # Every passage a tool returned in this turn, by chunk ID.
     passages: Annotated[dict, operator.or_]
     # Chunk IDs in the order tools first returned them (the retrieval ranking for eval).
     seen: Annotated[list, operator.add]
@@ -126,7 +126,7 @@ def _collect_passages(value, found: dict) -> None:
 
 
 class ToolAgent:
-    """One compiled agent graph over an open MCP client; one thread per chat session.
+    """One compiled agent graph over an open MCP client. It keeps nothing between turns.
 
     research answers one standalone question (agent_pipeline retrieval plus the answer
     step); without it, search_papers returns an error to the model."""
@@ -143,7 +143,7 @@ class ToolAgent:
         self.client = client
         self.research = research
         self.graph = None
-        # search_papers results for the turn in progress, by thread ID.
+        # search_papers results for the turns in progress, by run ID.
         self._answers: dict[str, AnswerResult] = {}
 
     async def start(self) -> None:
@@ -274,7 +274,7 @@ class ToolAgent:
         def reply(state: AgentState, config) -> dict:
             """search_papers' answer, as the turn's final message for later turns."""
             answer = self._answers[config["configurable"]["thread_id"]]
-            text = "The corpus does not support an answer." if answer.refused else answer.answer
+            text = REFUSED_REPLY if answer.refused else answer.answer
             return {"messages": [AIMessage(text)]}
 
         def route(state: AgentState) -> str:
@@ -292,18 +292,23 @@ class ToolAgent:
         g.add_conditional_edges("agent", route, {"tools": "tools", END: END})
         g.add_conditional_edges("tools", after_tools, {"reply": "reply", "agent": "agent"})
         g.add_edge("reply", END)
-        self.graph = g.compile(checkpointer=MemorySaver())
+        self.graph = g.compile()
 
-    async def ask(self, message: str, thread_id: str) -> AnswerResult:
-        """One user turn in a session. The thread keeps earlier turns and passages."""
-        config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 4 * MAX_TOOL_CALLS}
-        before = await self.graph.aget_state(config)
-        prior_messages = len(before.values.get("messages", [])) if before.values else 0
-        prior_calls = len(before.values.get("calls", [])) if before.values else 0
-        prior_seen = len(before.values.get("seen", [])) if before.values else 0
+    async def ask(self, message: str, history: Sequence[tuple[str, str]] = ()) -> AnswerResult:
+        """One user turn. history holds the earlier turns as (message, reply) pairs."""
+        # The run ID keys this turn's search_papers answer; turns can run concurrently.
+        run_id = new_thread()
+        config = {"configurable": {"thread_id": run_id}, "recursion_limit": 4 * MAX_TOOL_CALLS}
+        earlier = [m for asked, said in history for m in (HumanMessage(asked), AIMessage(said))]
+        prior_messages = len(earlier)
         t0 = time.perf_counter()
         state = await self.graph.ainvoke(
-            {"messages": [("human", message)], "tool_calls": 0, "answered": False}, config=config
+            {
+                "messages": [*earlier, HumanMessage(message)],
+                "tool_calls": 0,
+                "answered": False,
+            },
+            config=config,
         )
         seconds = round(time.perf_counter() - t0, 2)
         turn = state["messages"][prior_messages:]
@@ -319,8 +324,8 @@ class ToolAgent:
             writes = ("cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
             cache["cache_write"] += sum(details.get(k, 0) for k in writes)
         usage |= cache  # input_tokens includes the cached tokens
-        calls = state.get("calls", [])[prior_calls:]
-        answer = self._answers.pop(thread_id, None)
+        calls = state.get("calls", [])
+        answer = self._answers.pop(run_id, None)
         if state.get("answered") and answer is not None:
             # search_papers wrote the answer; keep its trace and add the chat model's.
             trace = {
@@ -334,7 +339,7 @@ class ToolAgent:
             return answer
         trace = {
             "tool_calls": calls,
-            "retrieval": {"strategy": "agent_tools", "hits": state.get("seen", [])[prior_seen:]},
+            "retrieval": {"strategy": "agent_tools", "hits": state.get("seen", [])},
             "llm": {"model": self.llm_id, "usage": usage},
             "seconds": {"total": seconds},
         }
@@ -345,7 +350,7 @@ class ToolAgent:
             message,
             text,
             state.get("passages", {}),
-            state.get("seen", [])[prior_seen:],
+            state.get("seen", []),
             trace,
         )
 
@@ -473,8 +478,8 @@ class SyncAgent:
         self._cm = open_agent(config, llm, llm_id, **kwargs)
         self.agent: ToolAgent = self._loop.run_until_complete(self._cm.__aenter__())
 
-    def ask(self, message: str, thread_id: str | None = None) -> AnswerResult:
-        return self._loop.run_until_complete(self.agent.ask(message, thread_id or new_thread()))
+    def ask(self, message: str, history: Sequence[tuple[str, str]] = ()) -> AnswerResult:
+        return self._loop.run_until_complete(self.agent.ask(message, history))
 
     def close(self) -> None:
         try:

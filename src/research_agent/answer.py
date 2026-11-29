@@ -16,6 +16,8 @@ from .retrieval.hybrid import rrf
 from .retrieval.search import Search
 
 NOT_SUPPORTED = "NOT_SUPPORTED"
+# A refused answer, as the chat agent sees it in the conversation.
+REFUSED_REPLY = "The corpus does not support an answer."
 
 SYSTEM_PROMPT = f"""You answer questions about research papers using only the numbered \
 passages provided.
@@ -60,6 +62,21 @@ class AnswerResult:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> AnswerResult:
+        """The inverse of to_dict, for answers saved in the chat history."""
+        return cls(
+            question=d["question"],
+            strategy=d["strategy"],
+            answer=d["answer"],
+            refused=d["refused"],
+            citations=[Citation(**c) for c in d["citations"]],
+            retrieved=[ChunkHit(**h) for h in d["retrieved"]],
+            warnings=d.get("warnings", []),
+            trace=d.get("trace", {}),
+            graph_paths=d.get("graph_paths", []),
+        )
 
 
 def generate_answer(

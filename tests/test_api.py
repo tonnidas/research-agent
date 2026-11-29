@@ -51,13 +51,13 @@ class Store:
 
 
 class Agent:
-    """Fake agent_tools: records each (message, thread) and answers with one citation."""
+    """Fake agent_tools: records each (message, history) and answers with one citation."""
 
     def __init__(self):
         self.calls = []
 
-    def ask(self, message, thread_id):
-        self.calls.append((message, thread_id))
+    def ask(self, message, history):
+        self.calls.append((message, list(history)))
         h = hit("p1:1:0")
         cite = Citation(1, h.id, "p1", "Title", "Sec", "pp. 2-3", h.text)
         trace = {"retrieval": {"strategy": "agent_tools", "tool_calls": []}}
@@ -163,18 +163,44 @@ def test_failed_sync_reports_the_error(ws):
     assert status["error"] == "RuntimeError: neo4j down"
 
 
-def test_chat_keeps_one_session_per_id(ws):
+def test_chat_shares_one_saved_history_and_archives_it(ws):
     agent = Agent()
     c = client(services(ws, agent=agent))
+    assert c.get("/chat").json() == {"turns": []}
     first = c.post("/chat", json={"message": "What is GRACE?"}).json()
-    sid = first["session_id"]
-    assert first["answer"] == "GRACE uses Cora [1]."
-    assert first["citations"][0]["chunk_id"] == "p1:1:0"
-    again = c.post("/chat", json={"message": "Which datasets?", "session_id": sid}).json()
-    assert again["session_id"] == sid
-    assert agent.calls == [("What is GRACE?", sid), ("Which datasets?", sid)]
+    assert first["message"] == "What is GRACE?"
+    assert first["answer"]["answer"] == "GRACE uses Cora [1]."
+    assert first["answer"]["citations"][0]["chunk_id"] == "p1:1:0"
+    c.post("/chat", json={"message": "Which datasets?"})
+    # Each turn gets the earlier turns as (message, reply) pairs.
+    assert agent.calls == [
+        ("What is GRACE?", []),
+        ("Which datasets?", [("What is GRACE?", "GRACE uses Cora [1].")]),
+    ]
+    # A new API (a restart) loads the history, with citations and trace, from disk.
+    turns = client(services(ws, agent=Agent())).get("/chat").json()["turns"]
+    assert [t["message"] for t in turns] == ["What is GRACE?", "Which datasets?"]
+    assert turns[0]["answer"]["citations"][0]["text"] == "text of p1:1:0"
+    assert turns[0]["answer"]["trace"]["retrieval"]["strategy"] == "agent_tools"
+    archived = c.post("/chat/archive").json()["archived"]
+    assert archived.startswith("chat_archive_") and (ws.data_dir / archived).exists()
+    assert c.get("/chat").json() == {"turns": []}
+    assert c.post("/chat/archive").json() == {"archived": None}
     assert c.post("/chat", json={"message": ""}).status_code == 422
-    assert c.post("/chat", json={"message": "x", "session_id": "../x"}).status_code == 422
+
+
+def test_chat_reports_model_errors_as_503_and_saves_nothing(ws):
+    from botocore.exceptions import ClientError
+
+    class Expired:
+        def ask(self, message, history):
+            error = {"Error": {"Code": "ExpiredTokenException", "Message": "token expired"}}
+            raise ClientError(error, "Converse")
+
+    c = client(services(ws, agent=Expired()))
+    r = c.post("/chat", json={"message": "What is GRACE?"})
+    assert r.status_code == 503 and "ExpiredTokenException" in r.json()["detail"]
+    assert c.get("/chat").json() == {"turns": []}
 
 
 def test_entities_and_chunks(ws):

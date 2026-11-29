@@ -61,10 +61,15 @@ class ApiClient:
     def job(self, job_id: str) -> dict:
         return self._call("GET", f"/jobs/{job_id}")
 
-    def chat(self, message: str, session_id: str | None = None) -> dict:
-        """One chat turn. Omit session_id to start a session; the reply carries its id."""
-        body = {"message": message, "session_id": session_id}
-        return self._call("POST", "/chat", json=body)
+    def chat(self, message: str) -> dict:
+        """One chat turn: {"at", "message", "answer"}. The API appends it to the history."""
+        return self._call("POST", "/chat", json={"message": message})
+
+    def chat_history(self) -> list[dict]:
+        return self._call("GET", "/chat")["turns"]
+
+    def archive_chat(self) -> str | None:
+        return self._call("POST", "/chat/archive")["archived"]
 
     def search_entities(self, q: str) -> dict:
         return self._call("GET", "/entities/search", params={"q": q})

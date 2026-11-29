@@ -96,17 +96,21 @@ def show_answer(answer: dict) -> None:
         st.json(answer["trace"])
 
 
+def show_turn(turn: dict) -> None:
+    with st.chat_message("user"):
+        st.markdown(turn["message"])
+    with st.chat_message("assistant"):
+        show_answer(turn["answer"])
+
+
 def chat_page(api: ApiClient) -> None:
+    """The one shared chat (the CLI's too), loaded from the API's saved history."""
     st.header("Chat")
-    turns = st.session_state.setdefault("turns", [])
-    if st.button("New conversation"):
-        turns.clear()
-        st.session_state.pop("session_id", None)
-    for t in turns:
-        with st.chat_message("user"):
-            st.markdown(t["message"])
-        with st.chat_message("assistant"):
-            show_answer(t["answer"])
+    if st.button("Archive chat history"):
+        archived = api.archive_chat()
+        st.toast(f"Archived to data/{archived}" if archived else "No chat history to archive")
+    for turn in api.chat_history():
+        show_turn(turn)
     message = st.chat_input("Ask about the papers")
     if not message or not message.strip():
         return
@@ -115,13 +119,11 @@ def chat_page(api: ApiClient) -> None:
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
             try:
-                answer = api.chat(message.strip(), st.session_state.get("session_id"))
+                turn = api.chat(message.strip())
             except ApiError as e:
                 st.error(str(e))
                 return
-        st.session_state["session_id"] = answer["session_id"]
-        turns.append({"message": message.strip(), "answer": answer})
-        show_answer(answer)
+        show_answer(turn["answer"])
 
 
 def explore_page(api: ApiClient) -> None:

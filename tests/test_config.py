@@ -46,7 +46,7 @@ def test_subdirs_need_data_and_no_config_is_written(tmp_path):
     ws.data_dir.mkdir()
     ws.ensure_subdirs()
     ws.ensure_subdirs()  # idempotent
-    for sub in ("corpus", "cache/chunks", "eval/runs", "sessions"):
+    for sub in ("corpus", "cache/chunks", "eval/runs"):
         assert (ws.data_dir / sub).is_dir()
     assert not ws.config_path.exists()
 

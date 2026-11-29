@@ -253,11 +253,10 @@ def _preflight(ws: Workspace, config, *, allow: tuple[str, ...] = (), stderr: bo
 
 @app.command()
 def chat() -> None:
-    """Chat with the agent: it decides when to search the papers (agent_tools)."""
-    from datetime import UTC, datetime
-
-    from .agent_tools import SyncAgent, make_research, new_thread
-    from .chat import COMMANDS, parse_command
+    """Chat with the agent (agent_tools). The chat history is shared with the web UI."""
+    from .agent_tools import SyncAgent, make_research
+    from .answer import AnswerResult
+    from .chat import COMMANDS, ChatHistory, parse_command
 
     ws = current_workspace()
     config = _load_workspace_config(ws)
@@ -268,18 +267,15 @@ def chat() -> None:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=1) from e
 
-    turns: list[dict] = []
-    started = datetime.now(UTC)
-    thread = new_thread()
-
-    def save() -> None:
-        if not turns:
-            return
-        ws.sessions_dir.mkdir(parents=True, exist_ok=True)
-        path = ws.sessions_dir / f"{started.strftime('%Y%m%dT%H%M%SZ')}.json"
-        data = {"started_at": started.isoformat(timespec="seconds"), "turns": turns}
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-        console.print(f"Saved {path}")
+    history = ChatHistory(ws.chat_path)
+    last = None
+    earlier = history.turns()
+    for turn in earlier:
+        console.print(f"[bold]> {escape(turn['message'])}[/bold]")
+        last = AnswerResult.from_dict(turn["answer"])
+        _print_turn(last)
+    if earlier:
+        console.print(f"[dim]({len(earlier)} earlier turns from {ws.rel(ws.chat_path)})[/dim]")
 
     console.print("Starting the MCP server...")
     with (
@@ -293,47 +289,40 @@ def chat() -> None:
         ) as agent,
     ):
         console.print("Chat with the agent. Type a question, /help for commands.")
-        last = None
         while True:
             try:
                 line = console.input("[bold]> [/bold]")
             except (EOFError, KeyboardInterrupt):
                 console.print()
-                save()
                 return
             if not line.strip():
                 continue
             cmd = parse_command(line)
             if cmd is None:
+                message = line.strip()
                 try:
                     with console.status("Thinking..."):
-                        last = agent.ask(line.strip(), thread)
+                        last = agent.ask(message, history.pairs())
                 except Exception as e:  # a model or MCP failure ends the turn, not the chat
                     console.print(f"[red]{type(e).__name__}: {e}[/red]")
                     continue
-                for call in last.trace["tool_calls"]:
-                    args = ", ".join(f"{k}={v!r}" for k, v in call["args"].items())
-                    note = f" error: {call['error']}" if "error" in call else ""
-                    console.print(f"[dim]- {call['name']}({args}){note}[/dim]", highlight=False)
-                _print_answer(last)
-                turns.append({"question": line.strip(), **last.to_dict()})
+                history.append(message, last)
+                _print_turn(last)
                 continue
             name, _ = cmd
             if name == "/exit":
-                save()
                 return
             if name == "/help":
                 for text in COMMANDS.values():
                     console.print(text, markup=False)
-            elif name == "/new":
-                save()
-                turns, started, thread, last = [], datetime.now(UTC), new_thread(), None
-                console.print("New session.")
-            elif name == "/save":
-                if turns:
-                    save()
-                else:
-                    console.print("Nothing to save.")
+            elif name == "/archive":
+                archived = history.archive()
+                last = None
+                console.print(
+                    f"Archived to {ws.rel(archived)}. The chat is empty."
+                    if archived
+                    else "No chat history to archive."
+                )
             elif last is None:
                 console.print("Ask a question first.")
             elif name == "/why":
@@ -350,6 +339,15 @@ def chat() -> None:
                     console.print()
             else:
                 console.print(f"Unknown command {name}. /help lists commands.")
+
+
+def _print_turn(result) -> None:
+    """One agent reply: a line per tool call, then the answer and sources."""
+    for call in result.trace.get("tool_calls", []):
+        args = ", ".join(f"{k}={v!r}" for k, v in call["args"].items())
+        note = f" error: {call['error']}" if "error" in call else ""
+        console.print(f"[dim]- {call['name']}({args}){note}[/dim]", highlight=False)
+    _print_answer(result)
 
 
 def _print_answer(result) -> None:

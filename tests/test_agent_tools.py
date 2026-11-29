@@ -100,21 +100,24 @@ def test_tool_limit_forces_an_answer(make_agent):
     assert isinstance(last, HumanMessage) and last.content == FORCE_ANSWER
 
 
-def test_session_memory_and_tool_errors(make_agent):
+def test_history_is_passed_in_and_tool_errors_reach_the_model(make_agent):
     agent, llm = make_agent(
         tool_call("get_passage", chunk_id="missing:0:0"),
         AIMessage("NOT_SUPPORTED. That passage does not exist."),
         AIMessage("You asked about a missing passage."),
     )
-    first = agent.ask("Read passage missing:0:0", thread_id="t1")
+    first = agent.ask("Read passage missing:0:0")
     assert "error" in first.trace["tool_calls"][0]
     assert any(isinstance(m, ToolMessage) and m.content.startswith("Error") for m in llm.calls[1])
-    agent.ask("What did I just ask?", thread_id="t1")
-    humans = [m.content for m in llm.calls[-1] if m.type == "human"]
-    assert humans == ["Read passage missing:0:0", "What did I just ask?"]
-    # A new thread starts empty.
+    agent.ask("What did I just ask?", [("Read passage missing:0:0", "No such passage.")])
+    assert [(m.type, m.content) for m in llm.calls[-1][1:]] == [
+        ("human", "Read passage missing:0:0"),
+        ("ai", "No such passage."),
+        ("human", "What did I just ask?"),
+    ]
+    # The agent keeps nothing between turns: without history, it sees only the message.
     llm.replies.append(AIMessage("Hello."))
-    agent.ask("hi", thread_id="t2")
+    agent.ask("hi")
     assert [m.content for m in llm.calls[-1] if m.type == "human"] == ["hi"]
 
 
@@ -127,11 +130,11 @@ def test_long_tool_results_never_drop_the_question(make_agent, monkeypatch):
         AIMessage("ProGCL addresses false negatives [p1:1:0]."),
         AIMessage("It was ProGCL."),
     )
-    agent.ask("Which problem does ProGCL address?", thread_id="t")
+    first = agent.ask("Which problem does ProGCL address?")
     # The second model call of turn 1 still has the question and the tool result.
     turn1 = [m.type for m in llm.calls[1]]
     assert turn1 == ["system", "human", "ai", "tool"]
-    agent.ask("Which method was that?", thread_id="t")
+    agent.ask("Which method was that?", [("Which problem does ProGCL address?", first.answer)])
     # Turn 2 sees turn 1 as a question-and-answer pair, without its tool messages.
     assert [m.type for m in llm.calls[2]] == ["system", "human", "ai", "human"]
     assert not llm.calls[2][2].tool_calls
@@ -153,14 +156,14 @@ def test_search_papers_answers_the_turn_without_another_chat_call(make_agent):
         AIMessage("You asked about BGRL's datasets."),
         research=research,
     )
-    r = agent.ask("Which ones does it use?", thread_id="t")
+    r = agent.ask("Which ones does it use?")
     assert llm.tool_names[0] == SEARCH_PAPERS
     assert asked == ["Which datasets does BGRL evaluate on?"]
     assert r.answer == "BGRL uses WikiCS [1]." and r.question == "Which ones does it use?"
     assert r.trace["standalone"] == "Which datasets does BGRL evaluate on?"
     assert r.trace["tool_calls"][0]["name"] == SEARCH_PAPERS
     assert len(llm.calls) == 1  # the answer came from search_papers, not the chat model
-    agent.ask("What did I ask?", thread_id="t")
+    agent.ask("What did I ask?", [("Which ones does it use?", r.answer)])
     # The next turn sees the search_papers answer as the previous reply.
     assert [m.content for m in llm.calls[1] if m.type == "ai" and not m.tool_calls] == [
         "BGRL uses WikiCS [1]."
