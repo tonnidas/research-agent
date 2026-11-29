@@ -8,19 +8,19 @@ neo4j:
 models:
   answer:
     provider: bedrock_converse
-    model: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    model: us.anthropic.claude-sonnet-5-5
     params: {region_name: us-west-2, max_tokens: 1024}
   agent:
     provider: bedrock_converse
-    model: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    model: us.anthropic.claude-sonnet-5-5
     params: {region_name: us-west-2, max_tokens: 1024}
   extractor:
     provider: bedrock_converse
-    model: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    model: us.anthropic.claude-sonnet-5-5
     params: {region_name: us-west-2, max_tokens: 2048}
   judge:
     provider: bedrock_converse
-    model: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    model: us.anthropic.claude-opus-5-5
     params: {region_name: us-west-2, max_tokens: 2048}
   embeddings:
     provider: ollama

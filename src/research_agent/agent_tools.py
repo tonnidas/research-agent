@@ -174,8 +174,8 @@ class ToolAgent:
         if type(self.llm).__name__ == "ChatBedrockConverse":
             # Bedrock prompt caching: langchain-aws puts cache points after the tools, the
             # system prompt and the latest messages, so each call in a turn reads the
-            # previous call's prompt from cache. Claude Haiku 4.5 caches only prefixes of
-            # 4,096 tokens or more.
+            # previous call's prompt from cache. Each model has a minimum cacheable prefix
+            # (1,024 to 4,096 tokens on Claude); shorter prompts are not cached.
             bound = bound.bind(cache_control={"type": "ephemeral"})
 
         def history(state: AgentState) -> list:
@@ -212,7 +212,7 @@ class ToolAgent:
             # cache; the instruction goes last. Tool calls it still makes are dropped.
             reply = await bound.ainvoke([*messages, HumanMessage(FORCE_ANSWER)])
             if reply.tool_calls:
-                text = reply.content if isinstance(reply.content, str) else _text(reply.content)
+                text = reply.text
                 reply = AIMessage(content=text, usage_metadata=reply.usage_metadata)
             return {"messages": [reply]}
 
@@ -341,7 +341,7 @@ class ToolAgent:
             "seconds": {"total": seconds},
         }
         reply = turn[-1]
-        text = reply.content if isinstance(reply.content, str) else _text(reply.content)
+        text = reply.text
         return await finalize(
             self.client,
             message,
@@ -350,17 +350,6 @@ class ToolAgent:
             state.get("seen", []),
             trace,
         )
-
-
-def _text(content) -> str:
-    """Text parts of a structured message content (Bedrock returns a list of blocks)."""
-    parts = []
-    for block in content:
-        if isinstance(block, dict) and block.get("type") == "text":
-            parts.append(block["text"])
-        elif isinstance(block, str):
-            parts.append(block)
-    return "".join(parts)
 
 
 def _hit(p: dict) -> ChunkHit:

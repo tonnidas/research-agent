@@ -31,12 +31,6 @@ def index_dir(ws: Workspace):
     return ws.data_dir / "lightrag"
 
 
-def _text(content) -> str:
-    if isinstance(content, str):
-        return content
-    return "".join(b.get("text", "") for b in content if isinstance(b, dict))
-
-
 class LightRAGIndex:
     """One LightRAG instance over data/lightrag/, behind plain function calls."""
 
@@ -86,7 +80,7 @@ class LightRAGIndex:
         self.usage["calls"] += 1
         self.usage["input_tokens"] += meta.get("input_tokens", 0)
         self.usage["output_tokens"] += meta.get("output_tokens", 0)
-        return _text(reply.content)
+        return reply.text
 
     async def _embed(self, texts: list[str], context: str = "document"):
         import numpy as np

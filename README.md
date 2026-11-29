@@ -68,7 +68,7 @@ research_agent/
 
    Run `chmod 600 .env` so only you can read it.
 
-4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). The committed config uses Amazon Bedrock in `us-west-2` (Claude Haiku answers, Claude Sonnet judges, Cohere Rerank), which needs AWS credentials. To run fully local, use `provider: ollama` for every role (with `num_predict` instead of `max_tokens`) and remove the reranker. Every setting is listed in [Flow](#setup-once).
+4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). The committed config uses Amazon Bedrock in `us-west-2` (Claude Sonnet 5.5 answers, Claude Opus 5.5 judges, Cohere Rerank), which needs AWS credentials. To run fully local, use `provider: ollama` for every role (with `num_predict` instead of `max_tokens`) and remove the reranker. Every setting is listed in [Flow](#setup-once).
 
 5. Create the data folder (`data/` is not in git) and start Neo4j (published on `127.0.0.1` only, data in `data/neo4j/`):
 
@@ -207,7 +207,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
    - Neo4j's built-in vector index `chunk_embedding` (cosine) and full-text index `chunk_text` (BM25, `english` analyzer) cover these nodes. There is no separate vector store such as FAISS or ChromaDB.
 7. **Metadata:** it looks up each paper on OpenAlex and writes `Researcher` and `Institution` nodes with `AUTHORED`, `AFFILIATED_WITH`, and `CITES` edges; responses are cached in `data/cache/metadata/`.
 8. **Extract:**
-   - One LLM call per passage (extractor model: Claude Haiku on Bedrock, structured JSON) lists Methods, Datasets, Problems, and Concepts and the relationships between them: PROPOSES, EVALUATED_ON, COMPARES_WITH, ADDRESSES, EXTENDS, and USES.
+   - One LLM call per passage (extractor model: Claude Sonnet 5.5 on Bedrock, structured JSON) lists Methods, Datasets, Problems, and Concepts and the relationships between them: PROPOSES, EVALUATED_ON, COMPARES_WITH, ADDRESSES, EXTENDS, and USES.
    - The app drops entities not found in the text and relationships of the wrong type.
    - Results are cached per passage, with the model that produced them, in `data/cache/extraction/`.
 9. **Resolve** (once over all papers):
@@ -245,7 +245,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
      - `agent_pipeline`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice) or refuses.
      - `lightrag`: the LightRAG baseline (HKUDS `lightrag-hku`), indexed by Init step 11. Each of our chunks is one LightRAG document, so its results map back to our chunks. It retrieves in LightRAG's `mix` mode (its graph plus vector search, no reranking); steps 2 and 3 are the same as for the other strategies.
    - **Rerank:** Cohere Rerank 3.5 on Bedrock scores the question against up to 50 candidates and keeps the top 8.
-2. **Answer:** one LLM call (answer model: Claude Haiku) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
+2. **Answer:** one LLM call (answer model: Claude Sonnet 5.5) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
 3. **Check:** the app removes citations outside the 8 passages and labels such as `[Graph facts]`, warns about uncited sentences, and maps each [n] to its paper, section, pages, and chunk ID.
 
 ### Chat
@@ -275,7 +275,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
 2. For each question in `data/eval/questions.jsonl` and each strategy, the app runs Strategies steps 1 to 3. The chat agent is not evaluated; on standalone questions its `search_papers` runs `agent_pipeline`.
 3. **Scoring:**
    - It matches each gold quote to `Chunk` IDs and computes R@5 and MRR on the retrieved passages.
-   - An LLM judge (judge model: Claude Sonnet) scores correctness, faithfulness, and citation accuracy.
+   - An LLM judge (judge model: Claude Opus 5.5) scores correctness, faithfulness, and citation accuracy.
    - It records refusals, latency, and tokens.
 4. It also scores the extracted edges in Neo4j against `data/eval/gold_edges.jsonl`.
 5. It appends each result to `results.jsonl` as soon as it is done, so `--resume` can continue an interrupted run.

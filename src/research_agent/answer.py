@@ -97,7 +97,7 @@ def generate_answer(
             ),
         ]
     )
-    text = message.content if isinstance(message.content, str) else str(message.content)
+    text = message.text  # text blocks only: some models also return reasoning blocks
     # Some models add an explanation after the marker; the first word decides.
     words = text.split()
     refused = bool(words) and words[0].strip(".:,").upper() == NOT_SUPPORTED

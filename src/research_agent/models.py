@@ -30,9 +30,7 @@ def chat_model(config: Config, role: str) -> BaseChatModel:
 
     ref: ModelRef = getattr(config.models, role)
     try:
-        return init_chat_model(
-            ref.model, model_provider=ref.provider, **{"temperature": 0, **ref.params}
-        )
+        return init_chat_model(ref.model, model_provider=ref.provider, **ref.params)
     except (ImportError, ValueError) as e:  # missing package, unknown provider, bad params
         raise ModelError(f"{model_id(ref)}: {e}") from e
 

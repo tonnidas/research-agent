@@ -64,7 +64,7 @@ def test_chat_model_passes_params_to_the_provider():
     llm = chat_model(config, "answer")
     assert type(llm).__name__ == "ChatBedrockConverse"
     assert (llm.model_id, llm.region_name, llm.max_tokens) == ("some.model-v1:0", "us-west-2", 512)
-    assert llm.temperature == 0
+    assert llm.temperature is None  # not sent unless params set it
     # The default extractor is Ollama, whose cap is num_predict.
     extractor = chat_model(config, "extractor")
     assert (extractor.num_predict, extractor.reasoning) == (2048, False)

@@ -269,6 +269,7 @@ class FakeStore:
 class FakeMessage:
     def __init__(self, content):
         self.content = content
+        self.text = content  # like AIMessage.text for a plain-string reply
         self.usage_metadata = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
 
 

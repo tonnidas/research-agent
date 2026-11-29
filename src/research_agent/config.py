@@ -19,12 +19,13 @@ class ModelRef(_Strict):
     provider: str = Field(min_length=1)
     model: str = Field(min_length=1)
     # Passed as-is to the provider's model class, e.g. region_name and max_tokens for
-    # Bedrock, or num_predict and reasoning for Ollama (which ignores max_tokens).
+    # Bedrock, or num_predict and reasoning for Ollama (which ignores max_tokens). Set
+    # temperature here for models that accept it; Claude Sonnet and Opus 5.5 do not.
     params: dict[str, Any] = Field(default_factory=dict)
 
 
 def _llm(model: str = "gemma4:12b-mlx", num_predict: int | None = None) -> ModelRef:
-    params: dict[str, Any] = {"reasoning": False}
+    params: dict[str, Any] = {"temperature": 0, "reasoning": False}
     if num_predict:
         params["num_predict"] = num_predict
     return ModelRef(provider="ollama", model=model, params=params)
