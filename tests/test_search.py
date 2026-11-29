@@ -1,5 +1,9 @@
+import pytest
+
 from research_agent.config import Config, RerankerRef
 from research_agent.db import ChunkHit
+from research_agent.models import ModelError
+from research_agent.retrieval import search
 from research_agent.retrieval.search import Search, make_reranker
 
 
@@ -81,3 +85,5 @@ def test_reranker_from_config(monkeypatch):
     rr = make_reranker(config)
     assert rr.id == "bedrock/cohere.rerank-v3-5:0"
     assert rr._arn == "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
+    with pytest.raises(ModelError, match="only bedrock"):
+        search.Reranker("openai", "some-model", "us-west-2", None)

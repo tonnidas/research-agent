@@ -10,8 +10,13 @@ from ..models import Embedder, ModelError
 from .hybrid import rrf
 
 
-class BedrockReranker:
-    def __init__(self, model: str, region: str | None, profile: str | None):
+class Reranker:
+    """Scores passages against a query. Only Bedrock (Cohere Rerank) is supported: chat
+    providers such as OpenAI, Anthropic, Groq, and Ollama have no rerank API."""
+
+    def __init__(self, provider: str, model: str, region: str | None, profile: str | None):
+        if provider != "bedrock":
+            raise ModelError(f"unsupported reranker provider {provider!r}; only bedrock")
         import boto3
 
         session = boto3.Session(profile_name=profile, region_name=region)
@@ -46,11 +51,11 @@ class BedrockReranker:
         return out
 
 
-def make_reranker(config: Config) -> BedrockReranker | None:
+def make_reranker(config: Config) -> Reranker | None:
     ref = config.retrieval.reranker
     if ref is None:
         return None
-    return BedrockReranker(ref.model, ref.region, ref.profile)
+    return Reranker(ref.provider, ref.model, ref.region, ref.profile)
 
 
 @dataclass
@@ -58,7 +63,7 @@ class Search:
     """How passages are found and ordered; built once from config."""
 
     keyword: bool = True
-    reranker: BedrockReranker | None = None
+    reranker: Reranker | None = None
     candidates: int = 50
 
     @classmethod
