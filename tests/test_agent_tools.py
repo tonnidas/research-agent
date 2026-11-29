@@ -37,9 +37,7 @@ def make_agent():
     def make(*replies, research=None):
         llm = ScriptedChat(*replies)
         corpus = tools.Corpus(Store(), Emb(), Search())
-        agent = SyncAgent(
-            Config(), llm, "fake/llm", transport="memory", corpus=corpus, research=research
-        )
+        agent = SyncAgent(Config(), llm, "fake/llm", corpus=corpus, research=research)
         opened.append(agent)
         return agent, llm
 

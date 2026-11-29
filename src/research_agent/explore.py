@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import difflib
 import html
-import re
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from .db import GraphStore
 from .retrieval.graph import _norm
@@ -92,29 +90,11 @@ def neighborhood(store: GraphStore, entity: dict, hops: int) -> Neighborhood:
     return Neighborhood(nodes[entity["id"]], nodes, list(edges.values()))
 
 
-def grouped(nb: Neighborhood) -> dict[str, list[tuple[dict, Edge]]]:
-    """Direct neighbors of the center, grouped as "TYPE ->" or "<- TYPE"."""
-    groups: dict[str, list] = {}
-    center = nb.center["id"]
-    for e in nb.edges:
-        if e.start == center:
-            groups.setdefault(f"-{e.type}->", []).append((nb.nodes[e.end], e))
-        elif e.end == center:
-            groups.setdefault(f"<-{e.type}-", []).append((nb.nodes[e.start], e))
-    for items in groups.values():
-        items.sort(key=lambda ne: (-len(ne[1].chunk_ids), ne[0]["name"].lower()))
-    return dict(sorted(groups.items()))
-
-
 def neighborhood_from_dict(data: dict) -> Neighborhood:
     """Rebuild a Neighborhood from the API's JSON (the UIs render it)."""
     nodes = {n["id"]: n for n in data["nodes"]}
     nodes.setdefault(data["center"]["id"], data["center"])
     return Neighborhood(data["center"], nodes, [Edge(**e) for e in data["edges"]])
-
-
-def write_html(nb: Neighborhood, path: Path) -> None:
-    path.write_text(to_html(nb))
 
 
 def to_html(nb: Neighborhood) -> str:
@@ -136,7 +116,3 @@ def to_html(nb: Neighborhood) -> str:
         net.add_edge(e.start, e.end, label=e.type, title=html.escape(tooltip))
     net.toggle_physics(True)
     return net.generate_html()
-
-
-def safe_filename(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_") or "graph"

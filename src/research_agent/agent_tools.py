@@ -8,8 +8,8 @@
 search_papers (local, preferred) runs the agent_pipeline strategy on a standalone
 question the LLM writes from the conversation: agent_pipeline retrieval, then the answer
 step over the top passages (answer.ask). Its result is the turn's answer; the chat LLM
-never sees the passages. The other tools come from the MCP server (over stdio, or in
-memory for tests) for quick lookups; for those, the chat LLM writes the answer itself and
+never sees the passages. The other tools come from the MCP server (run in this process)
+for quick lookups; for those, the chat LLM writes the answer itself and
 finalize() checks its [chunk_id] citations.
 
 The agent keeps no state between turns: each turn gets the earlier turns as
@@ -23,7 +23,6 @@ import gc
 import json
 import operator
 import re
-import sys
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -31,7 +30,6 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately, trim_messages
@@ -42,7 +40,6 @@ from pydantic import BaseModel, Field
 from .answer import NOT_SUPPORTED, REFUSED_REPLY, AnswerResult, Citation
 from .config import Config
 from .db import ChunkHit
-from .workspace import REPO_ROOT
 
 # Tool calls the agent may make in one turn; after that it must answer.
 MAX_TOOL_CALLS = 6
@@ -445,31 +442,21 @@ async def open_agent(
     llm: BaseChatModel,
     llm_id: str,
     *,
-    transport: str = "stdio",
     corpus=None,
     research: Callable[[str], AnswerResult] | None = None,
 ):
-    """An agent connected to the MCP server: "stdio" starts `research_agent.py mcp` as a
-    subprocess; "memory" runs the same server in this process (corpus lets tests pass
+    """An agent connected to the MCP server, run in this process (corpus lets tests pass
     fakes). research backs search_papers (see make_research)."""
-    if transport == "stdio":
-        target = StdioTransport(
-            command=sys.executable, args=[str(REPO_ROOT / "research_agent.py"), "mcp"]
-        )
-    elif transport == "memory":
-        from .mcp_server import build_server
+    from .mcp_server import build_server
 
-        target = build_server(config, corpus)
-    else:
-        raise ValueError(f"unknown transport {transport!r}")
-    async with Client(target) as client:
+    async with Client(build_server(config, corpus)) as client:
         agent = ToolAgent(llm, llm_id, client, research)
         await agent.start()
         yield agent
 
 
 class SyncAgent:
-    """The async agent behind a plain function call, for the CLI and the API.
+    """The async agent behind a plain function call, for the API.
 
     Keeps one event loop and one MCP connection open for its lifetime."""
 

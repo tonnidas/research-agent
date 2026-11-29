@@ -29,7 +29,7 @@ research_agent/
 │   ├── retrieval/         # passage search, graph retrieval, fusion, agent_pipeline
 │   ├── answer.py          # answer generation and citation checks
 │   ├── agent_tools.py     # chat agent: search_papers plus the MCP tools
-│   ├── chat.py            # chat slash commands
+│   ├── chat.py            # chat history (data/chat.json)
 │   ├── eval/              # benchmark and report
 │   ├── api/               # FastAPI service
 │   ├── tools.py           # corpus search and read functions (the MCP tools)
@@ -41,7 +41,7 @@ research_agent/
     ├── cache/             # parsed text, chunks, metadata, extractions
     ├── neo4j/             # database files
     ├── eval/              # questions, gold edges, runs
-    └── chat.json          # the chat history (CLI and web)
+    └── chat.json          # the chat history (web UI)
 ```
 
 ## Setup
@@ -102,7 +102,6 @@ Put PDFs in `data/corpus/`, then:
 
 ```bash
 python research_agent.py init                  # build the graph and index
-python research_agent.py chat                  # chat with the agent, /help for commands
 python research_agent.py serve                 # API and web UI: http://127.0.0.1:8501
 ```
 
@@ -111,8 +110,6 @@ python research_agent.py serve                 # API and web UI: http://127.0.0.
 | `init` | Build or resume the pipeline for `data/corpus/`. |
 | `sync` | Apply added, changed, or removed PDFs. |
 | `status` | Per-paper build status and counts. |
-| `chat` | Multi-turn chat; the agent answers through `search_papers`. |
-| `explore "<entity>"` | An entity's neighbors; `--html` for a graph view. |
 | `eval` | Run the benchmark in `data/eval/` and write a report. |
 | `serve` | Local API and web UI; `--ui gradio` or `--ui none` (API only). |
 | `mcp` | MCP server over stdio, for MCP clients. |
@@ -224,8 +221,8 @@ root. Models are the ones in the current `config.yaml`.
 
 ### Preflight
 
-Runs at the start of `init`, `sync`, `chat`, `explore`, `eval`, `serve`,
-and `mcp` (not `status`), before any other work.
+Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not
+`status`), before any other work.
 
 1. **Data:** `data/` must exist. If not, the check fails with
    "Create it and add PDFs: `mkdir -p data/corpus`".
@@ -315,7 +312,7 @@ and `mcp` (not `status`), before any other work.
 
 `eval` compares four strategies on the same questions: `vector`, `graph`,
 `hybrid`, and `agent_pipeline`. Each runs the steps below. The chat agent's
-`search_papers` tool runs the `agent_pipeline` strategy (Chat step 3).
+`search_papers` tool runs the `agent_pipeline` strategy (Chat step 2).
 
 1. **Retrieve,** depending on the strategy:
    - **Passage search** (used by `vector`, `hybrid`, and `agent_pipeline`):
@@ -353,12 +350,10 @@ and `mcp` (not `status`), before any other work.
 
 ### Chat
 
-1. The user runs `chat`. The app prints the saved chat history from
-   `data/chat.json` (no model calls), connects to Neo4j, builds the model
-   clients, starts the MCP server (`research_agent.py mcp`) as a subprocess
-   over stdio, and shows a `>` prompt.
-2. The user types a message.
-3. The `agent_tools` LangGraph agent runs one turn:
+1. A message arrives at `POST /chat` (the Chat page). On the first message,
+   the API connects to Neo4j, builds the model clients, and starts the MCP
+   server in the same process.
+2. The `agent_tools` LangGraph agent runs one turn:
 
    ```text
    START --> agent --search_papers--> tools --> reply --> END
@@ -384,32 +379,13 @@ and `mcp` (not `status`), before any other work.
      has.
    - On Bedrock, prompt caching lets each call in a turn read the previous
      call's prompt from cache.
-4. For replies the LLM writes, the app checks the answer: `[chunk_id]`
+3. For replies the LLM writes, the app checks the answer: `[chunk_id]`
    citations become [1], [2], and citations to passages that no tool
    returned are removed with a warning. A reply starting with
    `NOT_SUPPORTED` is a refusal. Replies from `search_papers` were already
    checked in Strategies step 3.
-5. The app prints one line per tool call, for example
-   `- search_papers(question='Which datasets does BGRL evaluate on?')`, then
-   the answer and sources, saves the turn to `data/chat.json`, and goes back
-   to step 2.
-6. At any prompt the user can type:
-   - `/why`: the last trace (tool calls, tokens, cache reads and writes).
-   - `/sources`: the full text of the cited passages.
-   - `/archive`: move the history to `data/chat_archive_<time>.json` and
-     start empty.
-   - `/help`: list commands.
-7. On `/exit` or Ctrl-D, the app quits; every turn is already saved.
-
-### Explore
-
-1. The user runs `explore "<entity>"`, optionally with `--hops 1-3` or
-   `--html <file>`.
-2. The app looks the entity up by name or alias in the Neo4j entity catalog,
-   or suggests close matches.
-3. It reads the neighborhood from Neo4j and prints neighbors grouped by
-   relationship type, with a snippet from each edge's supporting `Chunk`.
-4. With `--html`, it writes an interactive pyvis graph file.
+4. The API saves the turn to `data/chat.json` (the message, the answer, its
+   citations with passage text, and the trace) and returns it.
 
 ### Eval
 
@@ -443,7 +419,7 @@ and `mcp` (not `status`), before any other work.
    background job), and click Refresh (`GET /jobs/{id}`) until it is done.
 3. **Chat page:** the page loads the saved chat history (`GET /chat`), the
    same one the CLI uses, with tool calls, citations, and traces, and no
-   model calls. Typing a message (`POST /chat`) runs Chat steps 3 and 4
+   model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4
    with the MCP server in the same process and saves the turn. **Archive
    chat history** (`POST /chat/archive`) moves the history to
    `data/chat_archive_<time>.json`.

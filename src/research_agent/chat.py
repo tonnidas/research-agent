@@ -1,7 +1,4 @@
-"""The one shared chat: its history in data/chat.json, and the CLI's slash commands.
-
-The CLI and the web UI read and append to the same file, so both show one conversation.
-"""
+"""The one chat: its history in data/chat.json, read and appended to by the API."""
 
 from __future__ import annotations
 
@@ -13,23 +10,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .answer import REFUSED_REPLY, AnswerResult
-
-COMMANDS = {
-    "/why": "/why  show the last answer's trace (tool calls, tokens)",
-    "/sources": "/sources  print the full text of every cited passage",
-    "/archive": "/archive  move the chat history to an archive file and start empty",
-    "/exit": "/exit  quit (the history is already saved)",
-    "/help": "/help  list commands",
-}
-
-
-def parse_command(line: str) -> tuple[str, str] | None:
-    """("/name", argument) for a slash command, None for a question."""
-    text = line.strip()
-    if not text.startswith("/"):
-        return None
-    name, _, arg = text.partition(" ")
-    return name.lower(), arg.strip()
 
 
 def reply_text(answer: AnswerResult) -> str:

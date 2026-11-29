@@ -58,7 +58,7 @@ def test_init_creates_subfolders_only(ready):
 def test_commands_stop_when_a_check_fails(ready, monkeypatch):
     failing = [CheckResult("Neo4j", "fail", "cannot reach", "Start Neo4j: docker compose up -d")]
     monkeypatch.setattr(cli, "run_checks", lambda config: failing)
-    result = runner.invoke(app, ["chat"])
+    result = runner.invoke(app, ["sync"])
     assert result.exit_code == 1
     assert "How to fix" in result.output and "docker compose up -d" in result.output
 

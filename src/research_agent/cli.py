@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from enum import StrEnum
 from pathlib import Path
 
@@ -17,7 +16,7 @@ from .db import GraphStore, StoreError
 from .doctor import check_config, check_data, run_checks
 from .eval.dataset import DatasetError
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
-from .models import ModelError, chat_model, embedder, model_id
+from .models import ModelError, chat_model, embedder
 from .pipeline.run import (
     CORPUS_STAGES,
     STAGES,
@@ -29,7 +28,6 @@ from .pipeline.run import (
 from .pipeline.run import (
     sync as run_sync,
 )
-from .retrieval.evidence import pages
 from .retrieval.search import Search
 from .workspace import REPO_ROOT, Workspace, current_workspace
 
@@ -43,11 +41,6 @@ console = Console()
 
 API_HOST = "127.0.0.1"
 API_PORT = 8000
-
-
-class ExportFormat(StrEnum):
-    csv = "csv"
-    graphml = "graphml"
 
 
 class UiApp(StrEnum):
@@ -251,187 +244,6 @@ def _preflight(ws: Workspace, config, *, allow: tuple[str, ...] = (), stderr: bo
     raise typer.Exit(code=1)
 
 
-@app.command()
-def chat() -> None:
-    """Chat with the agent (agent_tools). The chat history is shared with the web UI."""
-    from .agent_tools import SyncAgent, make_research
-    from .answer import AnswerResult
-    from .chat import COMMANDS, ChatHistory, parse_command
-
-    ws = current_workspace()
-    config = _load_workspace_config(ws)
-    _preflight(ws, config)
-    try:
-        llm = chat_model(config, "agent")
-    except ModelError as e:
-        console.print(f"[red]{e}[/red]")
-        raise typer.Exit(code=1) from e
-
-    history = ChatHistory(ws.chat_path)
-    last = None
-    earlier = history.turns()
-    for turn in earlier:
-        console.print(f"[bold]> {escape(turn['message'])}[/bold]")
-        last = AnswerResult.from_dict(turn["answer"])
-        _print_turn(last)
-    if earlier:
-        console.print(f"[dim]({len(earlier)} earlier turns from {ws.rel(ws.chat_path)})[/dim]")
-
-    console.print("Starting the MCP server...")
-    with (
-        GraphStore.connect(config) as store,
-        SyncAgent(
-            config,
-            llm,
-            model_id(config.models.agent),
-            transport="stdio",
-            research=make_research(config, store, embedder(config), Search.from_config(config)),
-        ) as agent,
-    ):
-        console.print("Chat with the agent. Type a question, /help for commands.")
-        while True:
-            try:
-                line = console.input("[bold]> [/bold]")
-            except (EOFError, KeyboardInterrupt):
-                console.print()
-                return
-            if not line.strip():
-                continue
-            cmd = parse_command(line)
-            if cmd is None:
-                message = line.strip()
-                try:
-                    with console.status("Thinking..."):
-                        last = agent.ask(message, history.pairs())
-                except Exception as e:  # a model or MCP failure ends the turn, not the chat
-                    console.print(f"[red]{type(e).__name__}: {e}[/red]")
-                    continue
-                history.append(message, last)
-                _print_turn(last)
-                continue
-            name, _ = cmd
-            if name == "/exit":
-                return
-            if name == "/help":
-                for text in COMMANDS.values():
-                    console.print(text, markup=False)
-            elif name == "/archive":
-                archived = history.archive()
-                last = None
-                console.print(
-                    f"Archived to {ws.rel(archived)}. The chat is empty."
-                    if archived
-                    else "No chat history to archive."
-                )
-            elif last is None:
-                console.print("Ask a question first.")
-            elif name == "/why":
-                console.print_json(json.dumps(last.trace))
-            elif name == "/sources":
-                if not last.citations:
-                    console.print("The last answer cites no passages.")
-                for c in last.citations:
-                    console.print(
-                        f"[bold]{escape(f'[{c.number}]')}[/bold] {escape(c.paper_title)} | "
-                        f"{escape(c.section_title)} | {c.pages} [dim]({c.chunk_id})[/dim]"
-                    )
-                    console.print(c.text, markup=False, highlight=False)
-                    console.print()
-            else:
-                console.print(f"Unknown command {name}. /help lists commands.")
-
-
-def _print_turn(result) -> None:
-    """One agent reply: a line per tool call, then the answer and sources."""
-    for call in result.trace.get("tool_calls", []):
-        args = ", ".join(f"{k}={v!r}" for k, v in call["args"].items())
-        note = f" error: {call['error']}" if "error" in call else ""
-        console.print(f"[dim]- {call['name']}({args}){note}[/dim]", highlight=False)
-    _print_answer(result)
-
-
-def _print_answer(result) -> None:
-    if result.refused:
-        console.print("[yellow]The corpus does not support an answer.[/yellow]")
-        if result.retrieved:
-            console.print("Closest passages:")
-            for h in result.retrieved[:3]:
-                console.print(
-                    f"- {h.paper_title} | {h.section_title} | {pages(h)} ({h.id})",
-                    markup=False,
-                )
-        return
-    console.print(result.answer, markup=False, highlight=False)
-    console.print()
-    for c in result.citations:
-        snippet = " ".join(c.text.split())[:200]
-        console.print(
-            f"[bold]{escape(f'[{c.number}]')}[/bold] {escape(c.paper_title)} | "
-            f"{escape(c.section_title)} | {c.pages}"
-            f" [dim]({c.chunk_id})[/dim]",
-            highlight=False,
-        )
-        console.print(f'    "{snippet}..."', style="dim", markup=False, highlight=False)
-    for w in result.warnings:
-        console.print(f"[yellow]Warning:[/yellow] {w}")
-
-
-@app.command()
-def explore(
-    entity: str = typer.Argument(..., help="Entity name or alias."),
-    hops: int = typer.Option(1, "--hops", min=1, max=3),
-    html: Path | None = typer.Option(None, "--html", help="Write an interactive graph view."),
-) -> None:
-    """Show an entity and its neighborhood."""
-    from .explore import find_entity, grouped, neighborhood, write_html
-
-    ws = current_workspace()
-    config = _load_workspace_config(ws)
-    _preflight(ws, config)
-    try:
-        with GraphStore.connect(config) as store:
-            found, others = find_entity(store.entity_catalog(), entity)
-            if found is None:
-                console.print(f"No entity named '{escape(entity)}'.")
-                if others:
-                    console.print(
-                        "Did you mean: "
-                        + ", ".join(f"{escape(o['name'])} ({o['label']})" for o in others)
-                    )
-                raise typer.Exit(code=1)
-            nb = neighborhood(store, found, hops)
-    except StoreError as e:
-        console.print(f"[red]{e}[/red]")
-        raise typer.Exit(code=1) from e
-
-    c = nb.center
-    console.print(f"[bold]{escape(c['name'])}[/bold] ({c['label']}, id {escape(c['id'])})")
-    aliases = [a for a in (found.get("aliases") or []) if a != c["name"]]
-    if aliases:
-        console.print("Aliases: " + escape(", ".join(aliases)))
-    if others:
-        console.print(
-            "[dim]Also named this: "
-            + escape(", ".join(f"{o['name']} ({o['label']})" for o in others))
-            + "[/dim]"
-        )
-    for direction, items in grouped(nb).items():
-        console.print(f"\n[bold]{escape(direction)}[/bold] ({len(items)})")
-        for node, edge in items:
-            chunks = f" [dim]({', '.join(edge.chunk_ids[:3])})[/dim]" if edge.chunk_ids else ""
-            console.print(f"  {node['label']}: {escape(node['name'])}{chunks}", highlight=False)
-            if edge.evidence:
-                console.print(
-                    f'      "{edge.evidence}"', style="dim", markup=False, highlight=False
-                )
-    console.print(
-        f"\n{len(nb.nodes)} nodes and {len(nb.edges)} relationships within {hops} hop(s)."
-    )
-    if html:
-        write_html(nb, html)
-        console.print(f"Wrote {html}")
-
-
 @app.command("eval")
 def eval_cmd(
     strategies: str = typer.Option(
@@ -541,12 +353,6 @@ def eval_cmd(
     for w in run.warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(w)}", highlight=False)
     console.print(f"Report: {run.run_dir / 'report.md'}")
-
-
-@app.command()
-def export(fmt: ExportFormat = typer.Option(ExportFormat.csv, "--format")) -> None:
-    """Export the graph to CSV or GraphML."""
-    _not_implemented("M13")
 
 
 @app.command()

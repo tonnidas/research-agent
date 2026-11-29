@@ -131,7 +131,6 @@ class Services:
                 self.config,
                 chat_model(self.config, "agent"),
                 model_id(self.config.models.agent),
-                transport="memory",
                 research=research,
             )
         return self.agent
