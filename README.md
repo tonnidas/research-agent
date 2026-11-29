@@ -1,9 +1,9 @@
 # research_agent
 
-A prototype GraphRAG research assistant for a folder of research papers. It
-builds a knowledge graph and a vector index from the PDFs, then answers
-questions that span many papers. Every answer cites the passages it used, or
-says the papers do not support an answer.
+A GraphRAG research assistant for a corpus of research papers. It builds a
+knowledge graph and a vector index from the PDFs, then answers questions that
+span many papers. Every answer cites the passages it used, or says the papers
+do not support an answer.
 
 ## How It Works
 
