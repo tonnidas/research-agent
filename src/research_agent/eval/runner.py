@@ -26,7 +26,6 @@ from .report import render_report
 
 IMPLEMENTED_STRATEGIES = ("vector", "graph", "hybrid", "agent_pipeline", "lightrag")
 RECALL_K = 5
-JUDGE_SAMPLE_SIZE = 20
 SEED = 0
 
 
@@ -144,27 +143,6 @@ def summarize(records: list[dict]) -> dict:
     return summary
 
 
-def _judge_sample(records: list[dict]) -> list[dict]:
-    items = []
-    for r in records:
-        for s in (r["judgment"] or {}).get("sentences", []):
-            items.append(
-                {
-                    "question_id": r["id"],
-                    "strategy": r["strategy"],
-                    "sentence": s["sentence"],
-                    "cited_chunks": [
-                        r["retrieved"][n - 1] for n in s["cited"] if 0 < n <= len(r["retrieved"])
-                    ],
-                    "judge_supported": s["supported"],
-                    "judge_supporting_citations": s["supporting"],
-                    "human_agrees": None,
-                }
-            )
-    rng = random.Random(SEED)
-    return rng.sample(items, min(JUDGE_SAMPLE_SIZE, len(items)))
-
-
 def run_eval(
     ws: Workspace,
     config: Config,
@@ -272,11 +250,6 @@ def run_eval(
     )
     for qid, pid, quote in unresolved:
         warnings.append(f'{qid}: gold quote not found in any {pid} chunk: "{quote}"')
-
-    sample_rows = _judge_sample(records)
-    with (run_dir / "judge_sample.jsonl").open("w") as f:
-        for row in sample_rows:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     meta = {
         "started_at": started.isoformat(timespec="seconds"),

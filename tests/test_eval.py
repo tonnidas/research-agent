@@ -176,8 +176,6 @@ def test_run_eval_end_to_end(tmp_path, fake_store, fake_embedder):
     assert overall["correct_refusal"] == 0.0  # the fake LLM never refuses
     assert (run.run_dir / "report.md").read_text().startswith("# Eval Report")
     assert len((run.run_dir / "results.jsonl").read_text().splitlines()) == 2
-    sample = [json.loads(x) for x in (run.run_dir / "judge_sample.jsonl").read_text().splitlines()]
-    assert sample and sample[0]["human_agrees"] is None
     assert any("same model" in w for w in run.warnings)
 
     config.models.judge = ModelRef(provider="ollama", model="other")

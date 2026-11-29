@@ -140,14 +140,6 @@ def render_report(
 
     if extraction:
         lines += _extraction_lines(extraction, meta)
-    if records:
-        lines += [
-            "",
-            "## Judge Agreement",
-            "",
-            "Not reviewed yet. Set `human_agrees` to true or false for each line in "
-            "`judge_sample.jsonl` next to this report.",
-        ]
     if warnings:
         lines += ["", "## Warnings", ""] + [f"- {w}" for w in warnings]
     if records:
