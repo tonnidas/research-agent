@@ -23,11 +23,11 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from .. import tools
 from ..chat import ChatHistory
+from ..checks import run_checks
 from ..config import Config
 from ..db import GraphStore, StoreError
-from ..doctor import run_checks
-from ..explore import find_entity, neighborhood
 from ..models import ModelError, chat_model, model_id
 from ..pipeline.run import BuildError, paper_statuses
 from ..pipeline.run import sync as run_sync
@@ -228,41 +228,40 @@ def create_app(services: Services) -> FastAPI:
             path = s.history.archive()
         return ArchiveOut(archived=s.ws.rel(path) if path else None)
 
+    def corpus() -> tools.Corpus:
+        # The lookup tools read only the store; search and embeddings are not needed.
+        return tools.Corpus(store(), None, None)
+
     @app.get("/entities/search", response_model=EntitySearchOut)
     def entity_search(q: str = Query(min_length=1, max_length=200)) -> EntitySearchOut:
-        match, others = find_entity(store().entity_catalog(), q)
+        found = tools.find_entity(corpus(), q)
 
         def out(r):
             return EntityOut(
                 label=r["label"], id=r["id"], name=r["name"], aliases=r.get("aliases") or []
             )
 
-        return EntitySearchOut(match=out(match) if match else None, others=[out(r) for r in others])
+        match = found["match"]
+        return EntitySearchOut(
+            match=out(match) if match else None, others=[out(r) for r in found["others"]]
+        )
 
     @app.get("/entities/{entity_id}/neighborhood", response_model=NeighborhoodOut)
     def entity_neighborhood(
         entity_id: str, label: str = Query(...), hops: int = Query(1, ge=1, le=3)
     ) -> NeighborhoodOut:
-        st = store()
-        entity = next(
-            (r for r in st.entity_catalog() if r["label"] == label and r["id"] == entity_id),
-            None,
-        )
-        if entity is None:
-            raise HTTPException(404, f"no {label} with id {entity_id}")
-        nb = neighborhood(st, entity, hops)
-        return NeighborhoodOut(
-            center=nb.center,
-            nodes=list(nb.nodes.values()),
-            edges=[asdict(e) for e in nb.edges],
-        )
+        try:
+            return NeighborhoodOut(**tools.get_neighborhood(corpus(), entity_id, label, hops))
+        except ValueError as e:
+            raise HTTPException(404, str(e)) from e
 
     @app.get("/chunks/{chunk_id}")
     def chunk(chunk_id: str) -> dict:
-        hits = store().chunks_by_ids([chunk_id])
-        if not hits:
-            raise HTTPException(404, "no such chunk")
-        return asdict(hits[0])
+        """The passage, as the MCP get_passage tool returns it."""
+        try:
+            return tools.get_passage(corpus(), chunk_id)
+        except ValueError as e:
+            raise HTTPException(404, str(e)) from e
 
     runs_dir = s.ws.data_dir / "eval" / "runs"
 

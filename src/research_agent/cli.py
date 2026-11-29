@@ -11,9 +11,9 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from .checks import check_config, check_data, run_checks
 from .config import ConfigError, load_config
 from .db import GraphStore, StoreError
-from .doctor import check_config, check_data, run_checks
 from .eval.dataset import DatasetError
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .models import ModelError, chat_model, embedder

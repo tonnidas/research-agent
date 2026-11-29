@@ -7,9 +7,9 @@ from fastapi.testclient import TestClient
 
 from research_agent.answer import AnswerResult, Citation
 from research_agent.api.app import Services, create_app
+from research_agent.checks import CheckResult
 from research_agent.config import Config
 from research_agent.db import ChunkHit
-from research_agent.doctor import CheckResult
 from research_agent.pipeline.run import BuildReport
 from research_agent.workspace import Workspace
 

@@ -3,8 +3,8 @@ from conftest import FakeEmbedder, FakeExtractor, FakeOpenAlex, FakeStore
 from typer.testing import CliRunner
 
 import research_agent.cli as cli
+from research_agent.checks import CheckResult
 from research_agent.cli import app
-from research_agent.doctor import CheckResult
 from research_agent.workspace import Workspace
 
 runner = CliRunner()
