@@ -287,7 +287,7 @@ def test_model_change_keeps_existing_extraction(ws, run, fake_store, fake_extrac
     calls = fake_extractor.calls
     assert set(fake_store.extracted_by.values()) == {"ollama/gemma4:12b-mlx"}
     config = Config()
-    config.models.extractor = ModelRef(provider="groq", model="qwen/qwen3.8-27b")
+    config.models.extractor = ModelRef(provider="bedrock_converse", model="other.model")
     report = run(ws, config)
     assert fake_extractor.calls == calls
     assert report.ran == NONE

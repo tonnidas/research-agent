@@ -11,12 +11,14 @@ import httpx
 from neo4j import GraphDatabase
 from neo4j.exceptions import AuthError, Neo4jError, ServiceUnavailable
 
-from .config import HOSTED_PROVIDERS, Config
+from .config import Config
 from .db import GraphStore, StoreError
 from .models import model_id
 
 # Native vector indexes arrived in Neo4j 5.11.
 MIN_NEO4J_VERSION = (5, 11)
+# Where Ollama listens unless a role sets params.base_url.
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 
 @dataclass(frozen=True)
@@ -133,7 +135,14 @@ def check_ollama(config: Config, client: httpx.Client | None = None) -> list[Che
     if not needed:
         return [CheckResult("Ollama", "skip", "no role uses Ollama")]
 
-    base_url = config.ollama.base_url.rstrip("/")
+    base_url = next(
+        (
+            ref.params["base_url"]
+            for ref in config.models.roles().values()
+            if ref.provider == "ollama" and ref.params.get("base_url")
+        ),
+        DEFAULT_OLLAMA_URL,
+    ).rstrip("/")
     owns_client = client is None
     client = client or httpx.Client(timeout=5)
     try:
@@ -163,21 +172,6 @@ def check_ollama(config: Config, client: httpx.Client | None = None) -> list[Che
     return results
 
 
-def check_api_keys(config: Config) -> list[CheckResult]:
-    results = []
-    used = {ref.provider for ref in config.models.roles().values()}
-    for provider in HOSTED_PROVIDERS:
-        if provider not in used:
-            continue
-        env = config.api_key_env(provider)
-        name = f"{provider} API key"
-        if os.environ.get(env):
-            results.append(_ok(name, f"{env} is set"))
-        else:
-            results.append(_fail(name, f"{env} is not set", f"export {env}=..."))
-    return results
-
-
 def check_embedding_index(
     config: Config, store_factory: Callable = GraphStore.connect
 ) -> CheckResult:
@@ -199,11 +193,32 @@ def check_embedding_index(
     return _ok(name, f"{meta.model}, {meta.dimension} dims")
 
 
+def check_models(config: Config) -> list[CheckResult]:
+    """Build every role's model client (no model call): catches an unknown provider, a
+    missing provider package, or a missing API key before any work starts."""
+    from .models import chat_model, embedder
+
+    failed = []
+    for role, ref in config.models.roles().items():
+        try:
+            embedder(config) if role == "embeddings" else chat_model(config, role)
+        except Exception as e:  # ModelError, or a provider's own error type
+            failed.append(
+                _fail(
+                    f"Model {role}",
+                    f"{model_id(ref)}: {type(e).__name__}: {e}",
+                    f"Fix models.{role} in config.yaml: a LangChain provider name, its "
+                    "package installed (pip install langchain-<provider>), and its API key.",
+                )
+            )
+    return failed or [_ok("Models", ", ".join(config.models.roles()))]
+
+
 def run_checks(config: Config) -> list[CheckResult]:
     neo4j = check_neo4j(config)
     results = [neo4j]
+    results += check_models(config)
     results += check_ollama(config)
-    results += check_api_keys(config)
     if neo4j.status == "ok":
         results.append(check_embedding_index(config))
     else:

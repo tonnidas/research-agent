@@ -1,8 +1,8 @@
-"""Chat model and embedding factories. Providers are chosen per role in config.yaml."""
+"""Chat model and embedding factories. Each role in config.yaml names a LangChain
+provider, a model, and params for the provider's model class."""
 
 from __future__ import annotations
 
-import os
 from typing import Protocol
 
 from langchain_core.language_models import BaseChatModel
@@ -26,84 +26,17 @@ def model_id(ref: ModelRef) -> str:
     return f"{ref.provider}/{ref.model}"
 
 
-def _api_key(config: Config, ref: ModelRef) -> str:
-    env = config.api_key_env(ref.provider)
-    key = os.environ.get(env or "")
-    if not key:
-        raise ModelError(f"{env} is not set (needed for {model_id(ref)})")
-    return key
-
-
-def _missing(package: str, provider: str) -> ModelError:
-    return ModelError(f"{provider} support needs the '{package}' package: pip install {package}")
-
-
 def chat_model(config: Config, role: str) -> BaseChatModel:
-    ref: ModelRef = getattr(config.models, role)
-    if ref.provider == "ollama":
-        from langchain_ollama import ChatOllama
+    """The role's chat model, from any LangChain provider (init_chat_model)."""
+    from langchain.chat_models import init_chat_model
 
-        kwargs = {}
-        if ref.reasoning is not None:
-            kwargs["reasoning"] = ref.reasoning
-        if ref.max_tokens is not None:
-            kwargs["num_predict"] = ref.max_tokens
-        return ChatOllama(model=ref.model, base_url=config.ollama.base_url, temperature=0, **kwargs)
-    if ref.provider == "anthropic":
-        try:
-            from langchain_anthropic import ChatAnthropic
-        except ImportError as e:
-            raise _missing("langchain-anthropic", "Anthropic") from e
-        return ChatAnthropic(
-            model=ref.model,
-            api_key=_api_key(config, ref),
-            temperature=0,
-            max_tokens=ref.max_tokens or 4096,
+    ref: ModelRef = getattr(config.models, role)
+    try:
+        return init_chat_model(
+            ref.model, model_provider=ref.provider, **{"temperature": 0, **ref.params}
         )
-    if ref.provider == "openai":
-        try:
-            from langchain_openai import ChatOpenAI
-        except ImportError as e:
-            raise _missing("langchain-openai", "OpenAI") from e
-        return ChatOpenAI(
-            model=ref.model,
-            api_key=_api_key(config, ref),
-            temperature=0,
-            max_tokens=ref.max_tokens,
-        )
-    if ref.provider == "groq":
-        try:
-            from langchain_groq import ChatGroq
-        except ImportError as e:
-            raise _missing("langchain-groq", "Groq") from e
-        kwargs = {}
-        if ref.reasoning is False:
-            # GPT-OSS always reasons ("low" is its minimum); Qwen accepts "none".
-            low = "low" if ref.model.startswith("openai/gpt-oss") else "none"
-            kwargs["reasoning_effort"] = low
-        return ChatGroq(
-            model=ref.model,
-            api_key=_api_key(config, ref),
-            temperature=0,
-            max_tokens=ref.max_tokens,
-            # The SDK waits out 429s (retry-after <= 60 s); free-tier per-minute
-            # token limits need more than the default 2 retries during eval.
-            max_retries=6,
-            **kwargs,
-        )
-    if ref.provider == "bedrock":
-        try:
-            from langchain_aws import ChatBedrockConverse
-        except ImportError as e:
-            raise _missing("langchain-aws", "Bedrock") from e
-        return ChatBedrockConverse(
-            model_id=ref.model,
-            region_name=config.bedrock.region,
-            credentials_profile_name=config.bedrock.profile,
-            temperature=0,
-            max_tokens=ref.max_tokens,
-        )
-    raise ModelError(f"unknown provider {ref.provider}")
+    except (ImportError, ValueError) as e:  # missing package, unknown provider, bad params
+        raise ModelError(f"{model_id(ref)}: {e}") from e
 
 
 class Embedder(Protocol):
@@ -142,17 +75,11 @@ class LangChainEmbedder:
 
 
 def embedder(config: Config) -> Embedder:
-    ref = config.models.embeddings
-    if ref.provider == "ollama":
-        from langchain_ollama import OllamaEmbeddings
+    from langchain.embeddings import init_embeddings
 
-        client = OllamaEmbeddings(model=ref.model, base_url=config.ollama.base_url)
-    elif ref.provider == "openai":
-        try:
-            from langchain_openai import OpenAIEmbeddings
-        except ImportError as e:
-            raise _missing("langchain-openai", "OpenAI") from e
-        client = OpenAIEmbeddings(model=ref.model, api_key=_api_key(config, ref))
-    else:
-        raise ModelError(f"{ref.provider} does not provide embeddings; use ollama or openai")
+    ref = config.models.embeddings
+    try:
+        client = init_embeddings(ref.model, provider=ref.provider, **ref.params)
+    except (ImportError, ValueError) as e:
+        raise ModelError(f"{model_id(ref)}: {e}") from e
     return LangChainEmbedder(client, ref.model, model_id(ref))

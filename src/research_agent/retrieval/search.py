@@ -25,7 +25,7 @@ class BedrockReranker:
         self._client = session.client("bedrock-agent-runtime")
         region = session.region_name
         if not region:
-            raise ModelError("the Bedrock reranker needs a region: set bedrock.region")
+            raise ModelError("the Bedrock reranker needs a region: set retrieval.reranker.region")
         self._arn = f"arn:aws:bedrock:{region}::foundation-model/{model}"
         self.id = f"bedrock/{model}"
 
@@ -57,7 +57,7 @@ def make_reranker(config: Config) -> Reranker | None:
     ref = config.retrieval.reranker
     if ref is None:
         return None
-    return BedrockReranker(ref.model, config.bedrock.region, config.bedrock.profile)
+    return BedrockReranker(ref.model, ref.region, ref.profile)
 
 
 @dataclass

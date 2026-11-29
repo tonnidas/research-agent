@@ -75,8 +75,9 @@ def test_pool_is_candidates_only_with_a_reranker():
 def test_reranker_from_config(monkeypatch):
     config = Config()
     assert make_reranker(config) is None
-    config.retrieval.reranker = RerankerRef(provider="bedrock", model="cohere.rerank-v3-5:0")
-    config.bedrock.region = "us-west-2"
+    config.retrieval.reranker = RerankerRef(
+        provider="bedrock", model="cohere.rerank-v3-5:0", region="us-west-2"
+    )
     rr = make_reranker(config)
     assert rr.id == "bedrock/cohere.rerank-v3-5:0"
     assert rr._arn == "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"

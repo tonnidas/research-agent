@@ -17,6 +17,7 @@ dependencies = [
     "neo4j>=5.20",
     "httpx>=0.27",
     "pymupdf>=1.24",
+    "langchain>=1.0",
     "langchain-core>=1.0",
     "langchain-ollama>=1.0",
     "langgraph>=1.0",
@@ -28,9 +29,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-anthropic = ["langchain-anthropic>=1.0"]
-openai = ["langchain-openai>=1.0"]
-groq = ["langchain-groq>=1.0"]
+# Other chat providers: install their LangChain package, e.g. pip install langchain-openai.
 bedrock = ["langchain-aws>=1.0"]
 ui = ["streamlit>=1.40", "gradio>=5"]
 dev = [

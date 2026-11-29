@@ -63,23 +63,25 @@ research_agent/
 
 3. Create `.env` in the repo root. Set the Neo4j password (at least 8
    characters) before step 4: Neo4j stores it on first start, and changing it
-   later has no effect. Add API keys only for hosted providers that
-   `config.yaml` uses.
+   later has no effect. Add the API key a provider in `config.yaml` needs,
+   under its usual name.
 
    ```bash
    NEO4J_PASSWORD=<at least 8 characters>
-   # ANTHROPIC_API_KEY=...
-   # OPENAI_API_KEY=...
-   # GROQ_API_KEY=...
+   # OPENAI_API_KEY=...  (only for providers that read an API key)
    ```
 
    Run `chmod 600 .env` so only you can read it.
 
-4. Review `config.yaml`: the models per role, the retrieval settings, and
-   the Bedrock region. It uses Amazon Bedrock (Claude Haiku answers, Claude
-   Sonnet judges, Cohere Rerank in `us-west-2`), which needs AWS credentials.
-   To run fully local, set each model to `provider: ollama` and remove the
-   reranker. Every setting is listed in [Flow](#setup-once).
+4. Review `config.yaml`. Each model role names a LangChain provider
+   (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`,
+   `google_genai`, ...), a model, and `params` for that provider. Install the
+   provider's package (`pip install langchain-<provider>`). The committed
+   config uses Amazon Bedrock in `us-west-2` (Claude Haiku answers, Claude
+   Sonnet judges, Cohere Rerank), which needs AWS credentials. To run fully
+   local, use `provider: ollama` for every role (with `num_predict` instead
+   of `max_tokens`) and remove the reranker. Every setting is listed in
+   [Flow](#setup-once).
 
 5. Create the data folder (`data/` is not in git) and start Neo4j
    (published on `127.0.0.1` only, data in `data/neo4j/`):
@@ -92,8 +94,8 @@ research_agent/
 There is no separate check command. Every command except `status` first
 checks that
 `data/` and `config.yaml` exist, Neo4j is reachable with the password,
-Ollama has the models, API keys are set, and the vector index matches the
-embedding model. It prints one `Checks: ...` line, or a table with how to fix
+every model client can be built, Ollama has the models, and the vector
+index matches the embedding model. It prints one `Checks: ...` line, or a table with how to fix
 each failure and stops. Details: [Flow](#preflight).
 
 ## Run
@@ -179,13 +181,15 @@ root. Models are the ones in the current `config.yaml`.
 
 ### Setup (once)
 
-1. The user creates `.env` in the repo root with `NEO4J_PASSWORD` (and API
-   keys for any hosted provider).
+1. The user creates `.env` in the repo root with `NEO4J_PASSWORD` (and the
+   API key any provider in `config.yaml` needs).
 2. The user updates `config.yaml` in the repo root to choose the models and
    settings:
-   - **Models per role** (`models:`), each with `provider` (`ollama`,
-     `bedrock`, `groq`, `anthropic`, or `openai`), `model`, and optional
-     `max_tokens` and `reasoning`:
+   - **Models per role** (`models:`), each with `provider` (a LangChain
+     provider name for `init_chat_model`, or for `init_embeddings` in the
+     `embeddings` role), `model`, and `params` (passed as-is to the
+     provider's model class, for example `region_name` and `max_tokens` for
+     Bedrock, or `num_predict` and `reasoning` for Ollama):
      - `answer`: writes the cited answer.
      - `agent`: the chat agent (tool calls, and the standalone question for
        `search_papers`), plus `agent_pipeline`'s classify and evidence-check
@@ -194,14 +198,11 @@ root. Models are the ones in the current `config.yaml`.
        confirms entity merges.
      - `judge`: scores answers in eval; best a different model from
        `answer`.
-     - `embeddings`: `ollama` or `openai` only; changing it means
-       re-embedding with `init --stage embed`.
-   - **Provider settings:** `bedrock.region` and `bedrock.profile` (empty for
-     the default AWS credentials), `ollama.base_url`, and the `api_key_env`
-     names for Anthropic, OpenAI, and Groq.
+     - `embeddings`: any provider `init_embeddings` supports; changing it
+       means re-embedding with `init --stage embed`.
    - **Retrieval:** `top_k` (passages sent to the answer model), `keyword`
-     (BM25 on or off), `reranker` (a Bedrock rerank model, or remove it), and
-     `candidates` (passages gathered before reranking).
+     (BM25 on or off), `reranker` (a Bedrock rerank model with its `region`,
+     or remove it), and `candidates` (passages gathered before reranking).
    - **Build:** `chunking` (passage size and overlap), `extraction` (on or
      off, and which section kinds), `resolution` (on or off, similarity
      threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
@@ -232,19 +233,19 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not
    with a config error before the checks.
 3. **Neo4j:** `NEO4J_PASSWORD` must be set (from `.env`), the login must work,
    and the version must be 5.11 or later (native vector indexes).
-4. **Ollama:** only if a role uses Ollama. The server must be reachable and
-   every Ollama model in the config pulled.
-5. **API keys:** for each key-based provider the config uses (Anthropic,
-   OpenAI, Groq), its environment variable must be set. Bedrock uses AWS
-   credentials and is not checked here; an expired token shows up on the
-   first Bedrock call.
+4. **Models:** every role's model client is built, without a model call. An
+   unknown provider, a missing provider package, or a missing API key fails
+   here. An expired AWS token shows up only on the first Bedrock call.
+5. **Ollama:** only if a role uses Ollama. The server must be reachable
+   (`params.base_url`, default `http://127.0.0.1:11434`) and every Ollama
+   model in the config pulled.
 6. **Embedding index:** the Neo4j vector index must have been built with the
    configured embedding model and dimension (skipped before the first build).
    `init --stage embed` and `init --rebuild` ignore a mismatch, since they
    re-embed.
 7. **All pass:** the app prints one line, for example `Checks: Data ok,
-   Config ok, Neo4j ok, Ollama ok, Model nomic-embed-text ok, Embedding index
-   ok`, and creates any missing subfolders of `data/`:
+   Config ok, Neo4j ok, Models ok, Ollama ok, Model nomic-embed-text ok,
+   Embedding index ok`, and creates any missing subfolders of `data/`:
    - `data/corpus/`
    - `data/cache/parsed/`, `data/cache/chunks/`, `data/cache/metadata/`,
      `data/cache/extraction/`

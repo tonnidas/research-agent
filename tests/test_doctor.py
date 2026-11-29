@@ -5,8 +5,8 @@ from neo4j.exceptions import AuthError, ServiceUnavailable
 from research_agent.config import Config, ModelRef
 from research_agent.db import EmbeddingMeta, StoreError
 from research_agent.doctor import (
-    check_api_keys,
     check_embedding_index,
+    check_models,
     check_neo4j,
     check_ollama,
 )
@@ -101,18 +101,13 @@ def test_ollama_unreachable():
     assert "ollama serve" in results[0].fix
 
 
-def test_api_keys_only_for_used_providers(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert check_api_keys(Config()) == []
-
+def test_models_check_builds_each_client():
     config = Config()
-    config.models.judge = ModelRef(provider="anthropic", model="some-model")
-    results = check_api_keys(config)
-    assert len(results) == 1
-    assert results[0].status == "fail"
-
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    assert check_api_keys(config)[0].status == "ok"
+    assert [r.status for r in check_models(config)] == ["ok"]
+    config.models.judge = ModelRef(provider="bogus", model="x")
+    results = check_models(config)
+    assert [r.name for r in results] == ["Model judge"]
+    assert results[0].status == "fail" and "bogus/x" in results[0].detail
 
 
 def test_embedding_index_states(fake_store):

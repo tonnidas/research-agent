@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-
-Provider = Literal["ollama", "anthropic", "openai", "groq", "bedrock"]
-# Providers that authenticate with an API key. Bedrock uses AWS credentials instead.
-HOSTED_PROVIDERS: tuple[Provider, ...] = ("anthropic", "openai", "groq")
 
 
 class _Strict(BaseModel):
@@ -18,22 +14,26 @@ class _Strict(BaseModel):
 
 
 class ModelRef(_Strict):
-    provider: Provider
-    model: str
-    # Reasoning ("thinking") for models that support it. None keeps the model default.
-    reasoning: bool | None = None
-    # Cap on generated tokens. Guards against structured output that never stops.
-    max_tokens: int | None = Field(None, gt=0)
+    # A LangChain provider name, as in init_chat_model / init_embeddings: bedrock_converse,
+    # ollama, openai, anthropic, groq, google_genai, ... Its package must be installed.
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    # Passed as-is to the provider's model class, e.g. region_name and max_tokens for
+    # Bedrock, or num_predict and reasoning for Ollama (which ignores max_tokens).
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
-def _llm(model: str = "gemma4:12b-mlx", max_tokens: int | None = None) -> ModelRef:
-    return ModelRef(provider="ollama", model=model, reasoning=False, max_tokens=max_tokens)
+def _llm(model: str = "gemma4:12b-mlx", num_predict: int | None = None) -> ModelRef:
+    params: dict[str, Any] = {"reasoning": False}
+    if num_predict:
+        params["num_predict"] = num_predict
+    return ModelRef(provider="ollama", model=model, params=params)
 
 
 class Models(_Strict):
     answer: ModelRef = Field(default_factory=_llm)
     agent: ModelRef = Field(default_factory=_llm)
-    extractor: ModelRef = Field(default_factory=lambda: _llm(max_tokens=2048))
+    extractor: ModelRef = Field(default_factory=lambda: _llm(num_predict=2048))
     judge: ModelRef = Field(default_factory=_llm)
     embeddings: ModelRef = Field(
         default_factory=lambda: ModelRef(provider="ollama", model="nomic-embed-text")
@@ -48,20 +48,6 @@ class Neo4jSettings(_Strict):
     user: str = "neo4j"
     password_env: str = "NEO4J_PASSWORD"
     database: str = "neo4j"
-
-
-class OllamaSettings(_Strict):
-    base_url: str = "http://127.0.0.1:11434"
-
-
-class HostedSettings(_Strict):
-    api_key_env: str
-
-
-class BedrockSettings(_Strict):
-    # None uses the AWS SDK defaults: AWS_REGION / AWS_PROFILE, then ~/.aws/config.
-    region: str | None = None
-    profile: str | None = None
 
 
 class Chunking(_Strict):
@@ -120,6 +106,9 @@ class RerankerRef(_Strict):
     # Bedrock hosts the rerank models; Ollama has no rerank API.
     provider: Literal["bedrock"]
     model: str
+    # None uses the AWS SDK defaults: AWS_REGION / AWS_PROFILE, then ~/.aws/config.
+    region: str | None = None
+    profile: str | None = None
 
 
 class Retrieval(_Strict):
@@ -135,25 +124,11 @@ class Retrieval(_Strict):
 class Config(_Strict):
     neo4j: Neo4jSettings = Field(default_factory=Neo4jSettings)
     models: Models = Field(default_factory=Models)
-    ollama: OllamaSettings = Field(default_factory=OllamaSettings)
-    anthropic: HostedSettings = Field(
-        default_factory=lambda: HostedSettings(api_key_env="ANTHROPIC_API_KEY")
-    )
-    openai: HostedSettings = Field(
-        default_factory=lambda: HostedSettings(api_key_env="OPENAI_API_KEY")
-    )
-    groq: HostedSettings = Field(default_factory=lambda: HostedSettings(api_key_env="GROQ_API_KEY"))
-    bedrock: BedrockSettings = Field(default_factory=BedrockSettings)
     chunking: Chunking = Field(default_factory=Chunking)
     retrieval: Retrieval = Field(default_factory=Retrieval)
     metadata: Metadata = Field(default_factory=Metadata)
     extraction: Extraction = Field(default_factory=Extraction)
     resolution: Resolution = Field(default_factory=Resolution)
-
-    def api_key_env(self, provider: Provider) -> str | None:
-        if provider in HOSTED_PROVIDERS:
-            return getattr(self, provider).api_key_env
-        return None
 
 
 class ConfigError(Exception):
