@@ -78,7 +78,7 @@ def init(
     ),
     limit: int | None = typer.Option(None, "--limit", min=1, help="Process only the first N."),
 ) -> None:
-    """Create data/ and build the graph and index for data/corpus/."""
+    """Build the graph and index for data/corpus/ (data/ must exist)."""
     ws = current_workspace()
     if stage is not None and stage not in STAGES + CORPUS_STAGES:
         choices = ", ".join(STAGES + CORPUS_STAGES)
