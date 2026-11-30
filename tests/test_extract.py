@@ -1,5 +1,13 @@
-from research_agent.eval.extraction import GoldEdge, score_extraction
-from research_agent.ingest.extract import ChunkExtraction, _Extraction, entity_id, validate
+from langchain_core.exceptions import OutputParserException
+
+from research_agent.eval.extraction import GoldEdge, duplicate_rate, score_extraction
+from research_agent.ingest.extract import (
+    ChunkExtraction,
+    _Extraction,
+    entity_id,
+    extract_chunk,
+    validate,
+)
 
 TEXT = (
     "We propose GRACE, which builds on DGI and relies on contrastive learning. "
@@ -151,8 +159,6 @@ class _Flaky:
         return self
 
     def invoke(self, messages):
-        from langchain_core.exceptions import OutputParserException
-
         self.calls += 1
         if self.calls <= self.failures:
             raise OutputParserException("bad json")
@@ -160,8 +166,6 @@ class _Flaky:
 
 
 def test_malformed_output_retried_once_then_skipped():
-    from research_agent.ingest.extract import extract_chunk
-
     chunk = {"id": "p:1:0", "section_title": "1 Intro", "text": TEXT}
     ok = extract_chunk(_Flaky(failures=1), chunk, "p", TITLE)
     assert not ok.skipped and [e.name for e in ok.entities] == ["GRACE"]
@@ -170,8 +174,6 @@ def test_malformed_output_retried_once_then_skipped():
 
 
 def test_duplicate_rate():
-    from research_agent.eval.extraction import duplicate_rate
-
     gold = [
         GoldEdge(paper_id="p1", type="COMPARES_WITH", target="GCN", aliases=["GCNs"]),
         GoldEdge(paper_id="p2", type="COMPARES_WITH", target="GCN"),

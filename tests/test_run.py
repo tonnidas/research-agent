@@ -1,10 +1,11 @@
 import json
 
 import pytest
-from conftest import FakeEmbedder, FakeExtractor, FakeStore, make_pdf, paper_pages
+from conftest import FakeEmbedder, FakeExtractor, FakeOpenAlex, FakeStore, make_pdf, paper_pages
 
+import research_agent.ingest.run as run_module
 from research_agent.config import Config, ModelRef
-from research_agent.db import EmbeddingMeta
+from research_agent.db import EmbeddingMeta, StoreError
 from research_agent.ingest.run import BuildError, build, ingest, paper_statuses
 from research_agent.workspace import Manifest, Workspace, cache_name
 
@@ -96,8 +97,6 @@ def test_embedding_model_change_with_full_reembed(ws, run, fake_store):
 
 
 def test_unreachable_store_stops_build(ws):
-    from research_agent.db import StoreError
-
     def broken(config):
         raise StoreError("cannot connect")
 
@@ -137,8 +136,6 @@ def test_removed_file_shows_missing(ws, run):
 
 
 def test_interrupted_build_resumes(ws, run, monkeypatch):
-    import research_agent.ingest.run as run_module
-
     real = run_module.chunk_paper
     calls = {"n": 0}
 
@@ -184,8 +181,6 @@ def test_metadata_cached_and_rewritten_without_refetch(ws, run, fake_store, fake
 
 
 def test_metadata_not_found_is_recorded(ws, fake_store, fake_embedder):
-    from conftest import FakeOpenAlex
-
     oa = FakeOpenAlex(not_found={"2006.04131"})
     build(
         ws,

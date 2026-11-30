@@ -1,6 +1,7 @@
 import pytest
 
-from research_agent.config import Config, ConfigError, load_config
+from research_agent.config import Config, ConfigError, ModelRef, load_config
+from research_agent.models import ModelError, chat_model
 from research_agent.workspace import REPO_ROOT, Workspace
 
 
@@ -52,9 +53,6 @@ def test_subdirs_need_data_and_no_config_is_written(tmp_path):
 
 
 def test_chat_model_passes_params_to_the_provider():
-    from research_agent.config import ModelRef
-    from research_agent.models import ModelError, chat_model
-
     config = Config()
     config.models.answer = ModelRef(
         provider="bedrock_converse",

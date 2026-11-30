@@ -3,6 +3,7 @@ import threading
 import time
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
 from research_agent.answer import AnswerResult, Citation
@@ -190,8 +191,6 @@ def test_chat_shares_one_saved_history_and_archives_it(ws):
 
 
 def test_chat_reports_model_errors_as_503_and_saves_nothing(ws):
-    from botocore.exceptions import ClientError
-
     class Expired:
         def ask(self, message, history):
             error = {"Error": {"Code": "ExpiredTokenException", "Message": "token expired"}}

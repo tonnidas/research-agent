@@ -2,6 +2,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from test_tools import Emb, Store
 
+import research_agent.agent_tools as at
 from research_agent import tools
 from research_agent.agent_tools import FORCE_ANSWER, MAX_TOOL_CALLS, SEARCH_PAPERS, SyncAgent
 from research_agent.answer import AnswerResult, Citation
@@ -120,8 +121,6 @@ def test_history_is_passed_in_and_tool_errors_reach_the_model(make_agent):
 
 
 def test_long_tool_results_never_drop_the_question(make_agent, monkeypatch):
-    import research_agent.agent_tools as at
-
     monkeypatch.setattr(at, "HISTORY_TOKENS", 50)  # smaller than one tool result
     agent, llm = make_agent(
         tool_call("search_passages", query="false negatives"),

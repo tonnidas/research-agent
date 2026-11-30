@@ -3,6 +3,7 @@ from conftest import FakeEmbedder, FakeExtractor, FakeOpenAlex, FakeStore
 from typer.testing import CliRunner
 
 import research_agent.cli as cli
+import research_agent.ingest.run as run_module
 from research_agent.checks import CheckResult
 from research_agent.cli import app
 from research_agent.workspace import Workspace
@@ -71,8 +72,6 @@ def test_ingest_rebuild_allows_an_index_mismatch(ready, monkeypatch):
 
 
 def test_ingest_builds_and_status_reports(ready, monkeypatch, sample_pdf):
-    import research_agent.ingest.run as run_module
-
     store = FakeStore()
     monkeypatch.setattr(run_module.GraphStore, "connect", classmethod(lambda cls, c: store))
     monkeypatch.setattr(run_module, "embedder", lambda c: FakeEmbedder())

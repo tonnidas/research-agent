@@ -1,10 +1,12 @@
 from research_agent.ingest.extract import ChunkExtraction, Entity, Relation, entity_id
 from research_agent.ingest.resolve import (
+    _Decision,
     abbreviation_pairs,
     apply,
     best_long_form,
     compact,
     identity,
+    is_family_variant,
     resolve,
 )
 
@@ -74,8 +76,6 @@ class _Judge:
         return self
 
     def invoke(self, messages):
-        from research_agent.ingest.resolve import _Decision
-
         self.calls += 1
         return _Decision(same=self.same)
 
@@ -128,8 +128,6 @@ def test_identity_keeps_every_name():
 
 
 def test_family_variants_are_not_sent_to_the_llm():
-    from research_agent.ingest.resolve import is_family_variant
-
     assert is_family_variant("GCA", "GCA–T")
     assert is_family_variant("ProGCL", "ProGCLweight")
     assert is_family_variant("GraphSAGE", "GraphSAGE-mean")

@@ -4,6 +4,7 @@ from conftest import FakeLLM
 from research_agent.db import ChunkHit
 from research_agent.explore import find_entity, neighborhood
 from research_agent.retrieval.graph import (
+    _Cypher,
     answer_label,
     format_path,
     graph_retrieve,
@@ -198,8 +199,6 @@ def test_graph_retrieve_falls_back_to_text2cypher():
             return self
 
         def invoke(self, messages):
-            from research_agent.retrieval.graph import _Cypher
-
             return _Cypher(cypher="MATCH (d:Dataset) RETURN d.name AS name")
 
     r = graph_retrieve(store, "List every dataset", 8, CypherLLM(""))
@@ -215,8 +214,6 @@ def test_graph_retrieve_reports_bad_generated_cypher():
             return self
 
         def invoke(self, messages):
-            from research_agent.retrieval.graph import _Cypher
-
             return _Cypher(cypher="MATCH (n) DETACH DELETE n")
 
     r = graph_retrieve(store, "List every dataset", 8, BadLLM(""))
