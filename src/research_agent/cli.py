@@ -241,7 +241,7 @@ def eval_cmd(
                     answer_llm=None if extraction_only else chat_model(config, "answer"),
                     judge_llm=None if extraction_only else chat_model(config, "judge"),
                     agent_llm=chat_model(config, "agent")
-                    if {"graph", "hybrid", "agent_pipeline"} & set(chosen)
+                    if {"hybrid", "agent_pipeline"} & set(chosen)
                     else None,
                     search=None if extraction_only else Search.from_config(config),
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),

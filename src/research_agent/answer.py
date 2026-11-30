@@ -129,25 +129,20 @@ def _vector(question, store, emb, top_k, search) -> Retrieved:
     )
 
 
-def _graph(question, store, emb, top_k, search, agent_llm, hybrid: bool) -> Retrieved:
-    """graph: graph search alone. hybrid: graph and passage search, merged by RRF."""
+def _hybrid(question, store, emb, top_k, search, agent_llm) -> Retrieved:
+    """Graph search and passage search, merged by RRF."""
     pool = search.pool(top_k)
     # Without a reranker, hybrid draws twice as many candidates per side before fusing.
-    if hybrid and search.reranker is None:
+    if search.reranker is None:
         pool = top_k * 2
     g = graph_retrieve(store, question, pool, agent_llm)
-    ranks = None
-    if hybrid:
-        fused, ranks = rrf(
-            {"vector": search.passages(store, emb, question, pool), "graph": g.hits}, pool
-        )
-        hits = search.rank(question, fused, top_k)
-        ranks = {h.id: ranks[h.id] for h in hits}
-    else:
-        hits = search.rank(question, g.hits, top_k)
+    fused, ranks = rrf(
+        {"vector": search.passages(store, emb, question, pool), "graph": g.hits}, pool
+    )
+    hits = search.rank(question, fused, top_k)
     facts = render_facts(g.facts, hits)
     retrieval = {
-        "strategy": "hybrid" if hybrid else "graph",
+        "strategy": "hybrid",
         "top_k": top_k,
         "linked_entities": [f"{x.label}:{x.name}" for x in g.linked],
         "paths": g.paths,
@@ -156,10 +151,9 @@ def _graph(question, store, emb, top_k, search, agent_llm, hybrid: bool) -> Retr
         "note": g.note,
         "hits": [h.id for h in hits],
         "search": search.describe(),
+        "fusion": {h.id: ranks[h.id] for h in hits},
+        "embedding_model": emb.id,
     }
-    if ranks is not None:
-        retrieval["fusion"] = ranks
-        retrieval["embedding_model"] = emb.id
     return Retrieved(hits, facts, g.paths, retrieval)
 
 
@@ -197,8 +191,8 @@ def ask(
     t0 = time.perf_counter()
     if strategy == "vector":
         r = _vector(question, store, emb, top_k, search)
-    elif strategy in ("graph", "hybrid"):
-        r = _graph(question, store, emb, top_k, search, agent_llm, strategy == "hybrid")
+    elif strategy == "hybrid":
+        r = _hybrid(question, store, emb, top_k, search, agent_llm)
     elif strategy == "agent_pipeline":
         r = _pipeline(question, store, emb, top_k, search, agent_llm)
     else:

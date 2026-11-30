@@ -65,6 +65,8 @@ def test_hybrid_ask_fuses_graph_and_vector(monkeypatch):
     # s:1:0 is in both lists, so it ranks first.
     assert [h.id for h in r.retrieved] == ["s:1:0", "g:1:0"]
     assert r.citations[0].chunk_id == "g:1:0"
+    assert r.graph_paths == ["Paper:P -EVALUATED_ON-> Dataset:Cora"]
+    assert sorted(r.trace) == ["llm", "retrieval", "seconds"]
     retrieval = r.trace["retrieval"]
     assert retrieval["facts"] == ["P EVALUATED_ON Cora [2]"]
     assert retrieval["fusion"]["s:1:0"]["vector"] == 1
@@ -72,22 +74,7 @@ def test_hybrid_ask_fuses_graph_and_vector(monkeypatch):
     assert "Graph facts" in llm.calls[0][1][1]
 
 
-def test_graph_strategy_shares_the_answer_step(monkeypatch):
-    def fake_graph(store, question, k, agent_llm):
-        return GraphResult(
-            hits=[hit("g:1:0")],
-            facts=[Fact("P EVALUATED_ON Cora", ["g:1:0"])],
-            paths=["Paper:P -EVALUATED_ON-> Dataset:Cora"],
-        )
-
-    monkeypatch.setattr(answer, "graph_retrieve", fake_graph)
-
-    llm = FakeLLM("Shown in [1].")
-    common = dict(store=None, emb=None, llm=llm, llm_id="fake/llm", top_k=2)
-    graph = answer.ask("Q?", strategy="graph", **common)
-    assert graph.graph_paths == ["Paper:P -EVALUATED_ON-> Dataset:Cora"]
-    assert graph.trace["retrieval"]["strategy"] == "graph"
-    assert graph.citations[0].chunk_id == "g:1:0"
-    assert sorted(graph.trace) == ["llm", "retrieval", "seconds"]
+def test_unknown_strategy_is_refused():
+    common = dict(store=None, emb=None, llm=FakeLLM("x"), llm_id="fake/llm", top_k=2)
     with pytest.raises(ValueError, match="unknown strategy"):
-        answer.ask("Q?", strategy="bogus", **common)
+        answer.ask("Q?", strategy="graph", **common)

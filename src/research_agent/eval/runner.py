@@ -24,7 +24,7 @@ from .judge import judge_answer
 from .metrics import mean, percentile, recall_at_k, reciprocal_rank
 from .report import render_report
 
-IMPLEMENTED_STRATEGIES = ("vector", "graph", "hybrid", "agent_pipeline")
+IMPLEMENTED_STRATEGIES = ("vector", "hybrid", "agent_pipeline")
 RECALL_K = 5
 SEED = 0
 

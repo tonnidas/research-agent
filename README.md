@@ -215,7 +215,7 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
 
 ### Strategies (eval)
 
-`eval` compares four strategies on the same questions: `vector`, `graph`, `hybrid`, and `agent_pipeline`. Each runs the steps below. The chat agent's `search_papers` tool runs the `agent_pipeline` strategy (Chat step 2).
+`eval` compares three strategies on the same questions: `vector`, `hybrid`, and `agent_pipeline`. Each runs the steps below. The chat agent's `search_papers` tool runs the `agent_pipeline` strategy (Chat step 2).
 
 1. **Retrieve,** depending on the strategy:
    - **Passage search** (used by `vector`, `hybrid`, and `agent_pipeline`):
@@ -223,14 +223,13 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
      - The Neo4j vector index `chunk_embedding` returns the top 50 `Chunk` nodes.
      - The Neo4j full-text index `chunk_text` (BM25) returns the top 50 over the same nodes.
      - The two lists are merged by reciprocal rank fusion (RRF).
-   - **Graph search** (used by `graph`, `hybrid`, and `agent_pipeline`):
+   - **Graph search** (used by `hybrid` and `agent_pipeline`):
      - It matches entity names and aliases in the question against the graph.
      - It runs Cypher path templates in Neo4j: up to 3 hops, shortest paths, and paths to the label the question asks for.
      - It collects the `Chunk` nodes listed in the edges' `source_chunk_ids`, and turns the edges into graph facts.
      - If the templates find nothing, an LLM writes a read-only Cypher query (Text2Cypher).
    - **Per strategy:**
      - `vector`: passage search.
-     - `graph`: graph search.
      - `hybrid`: both, merged by RRF.
      - `agent_pipeline`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice); either way the answer step gets the best passages and may reply `NOT_SUPPORTED`.
    - **Rerank:** Cohere Rerank 3.5 on Bedrock scores the question against up to 50 candidates and keeps the top 8.

@@ -102,12 +102,12 @@ def test_comparison_searches_each_linked_entity(retrieval):
 
 def test_override_replaces_the_default_plan(retrieval):
     agent_llm = ScriptedAgent(
-        _Classification=[classification("lookup", override="graph")],
+        _Classification=[classification("lookup", override="hybrid")],
         _EvidenceCheck=[{"enough": True}],
     )
     result, _ = run(agent_llm)
-    assert retrieval == {"vector": [], "graph": ["Q?"]}
-    assert result.trace["retrieval"]["plan"] == "graph"
+    assert retrieval == {"vector": ["Q?"], "graph": ["Q?"]}
+    assert result.trace["retrieval"]["plan"] == "hybrid"
 
 
 def test_replans_with_followup_queries_then_answers(retrieval):

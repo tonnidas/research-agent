@@ -28,7 +28,7 @@ MAX_REPLANS = 2
 MAX_FOLLOWUP_QUERIES = 2
 
 QuestionType = Literal["lookup", "multi_hop", "aggregation", "comparison", "open"]
-Tool = Literal["vector", "graph", "hybrid"]
+Tool = Literal["vector", "hybrid"]
 
 # Default retrieval per question type. The classifier may override it.
 POLICY: dict[str, str] = {
@@ -149,7 +149,7 @@ def build_agent(
         pool_k = search.pool(top_k)
         if search.reranker is None and plan != "vector":
             pool_k = top_k * 2
-        if plan in ("graph", "hybrid", "comparison"):
+        if plan in ("hybrid", "comparison"):
             g = graph_retrieve(store, q, pool_k, agent_llm)
             pools["graph"] = g.hits
             facts, paths = g.facts, g.paths
