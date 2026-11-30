@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -75,7 +74,7 @@ def _parse_version(text: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
-def check_neo4j(config: Config, driver_factory: Callable = GraphDatabase.driver) -> CheckResult:
+def check_neo4j(config: Config) -> CheckResult:
     name = "Neo4j"
     settings = config.neo4j
     password = os.environ.get(settings.password_env)
@@ -86,7 +85,7 @@ def check_neo4j(config: Config, driver_factory: Callable = GraphDatabase.driver)
             f"Add {settings.password_env}=... to .env in the repo root.",
         )
     try:
-        with driver_factory(
+        with GraphDatabase.driver(
             settings.uri, auth=(settings.user, password), connection_timeout=5
         ) as driver:
             driver.verify_connectivity()
@@ -128,7 +127,7 @@ def check_neo4j(config: Config, driver_factory: Callable = GraphDatabase.driver)
     return _ok(name, f"{version} {edition} at {settings.uri}")
 
 
-def check_ollama(config: Config, client: httpx.Client | None = None) -> list[CheckResult]:
+def check_ollama(config: Config) -> list[CheckResult]:
     needed = sorted(
         {ref.model for ref in config.models.roles().values() if ref.provider == "ollama"}
     )
@@ -143,10 +142,8 @@ def check_ollama(config: Config, client: httpx.Client | None = None) -> list[Che
         ),
         DEFAULT_OLLAMA_URL,
     ).rstrip("/")
-    owns_client = client is None
-    client = client or httpx.Client(timeout=5)
     try:
-        response = client.get(f"{base_url}/api/tags")
+        response = httpx.get(f"{base_url}/api/tags", timeout=5)
         response.raise_for_status()
         installed = {m["name"] for m in response.json().get("models", [])}
     except (httpx.HTTPError, ValueError) as e:
@@ -157,9 +154,6 @@ def check_ollama(config: Config, client: httpx.Client | None = None) -> list[Che
                 "Start Ollama: ollama serve, or open the Ollama app.",
             )
         ]
-    finally:
-        if owns_client:
-            client.close()
 
     results = [_ok("Ollama", f"reachable at {base_url}")]
     for model in needed:
@@ -172,12 +166,10 @@ def check_ollama(config: Config, client: httpx.Client | None = None) -> list[Che
     return results
 
 
-def check_embedding_index(
-    config: Config, store_factory: Callable = GraphStore.connect
-) -> CheckResult:
+def check_embedding_index(config: Config) -> CheckResult:
     name = "Embedding index"
     try:
-        with store_factory(config) as store:
+        with GraphStore.connect(config) as store:
             meta = store.embedding_meta()
     except StoreError as e:
         return CheckResult(name, "skip", f"Neo4j unavailable ({e})")

@@ -78,13 +78,8 @@ def _hash(text: str) -> str:
 class _EmbedResources:
     """Neo4j and embedding clients, opened on first use and checked for model changes."""
 
-    def __init__(
-        self, config, store_factory, embedder_factory, reset_allowed: bool, extractor_factory
-    ):
+    def __init__(self, config: Config, reset_allowed: bool):
         self._config = config
-        self._store_factory = store_factory
-        self._embedder_factory = embedder_factory
-        self._extractor_factory = extractor_factory
         self._extractor = None
         self._reset_allowed = reset_allowed
         self.store: GraphStore | None = None
@@ -94,9 +89,9 @@ class _EmbedResources:
     def open(self) -> tuple[GraphStore, Embedder]:
         if self.store is None:
             try:
-                self.embedder = self._embedder_factory(self._config)
+                self.embedder = embedder(self._config)
                 current = EmbeddingMeta(self.embedder.id, self.embedder.dimension())
-                self.store = self._store_factory(self._config)
+                self.store = GraphStore.connect(self._config)
             except (StoreError, ModelError) as e:
                 raise BuildError(str(e)) from e
             except Exception as e:  # e.g. Ollama unreachable
@@ -118,7 +113,7 @@ class _EmbedResources:
     def extractor(self):
         if self._extractor is None:
             try:
-                self._extractor = self._extractor_factory(self._config)
+                self._extractor = chat_model(self._config, "extractor")
             except ModelError as e:
                 raise BuildError(str(e)) from e
         return self._extractor
@@ -135,54 +130,37 @@ def _is_done(entry: dict, stage: str, fingerprint: str, cache: Path) -> bool:
     return bool(record) and record["fingerprint"] == fingerprint and cache.exists()
 
 
-def build(
+def ingest(
     ws: Workspace,
     config: Config,
     *,
     rebuild: bool = False,
     on_file: Callable[[str], None] | None = None,
-    store_factory: Callable[[Config], GraphStore] | None = None,
-    embedder_factory: Callable[[Config], Embedder] | None = None,
-    metadata_client_factory: Callable[[Config], OpenAlexClient] | None = None,
-    extractor_factory: Callable[[Config], object] | None = None,
 ) -> BuildReport:
-    """Build every paper in data/corpus/, skipping stages whose inputs have not changed.
+    """Bring the graph in line with data/corpus/: delete papers whose files are gone, then
+    build every paper, skipping stages whose inputs have not changed.
 
     rebuild deletes the manifest and the parse and chunk caches first, so every paper is
     rebuilt. The metadata and extraction caches are kept, so no OpenAlex or LLM calls
     repeat."""
-    if rebuild:
-        ws.clear_build_cache()
     ws.ensure_subdirs()
     manifest = Manifest.load(ws.manifest_path)
-    files = ws.corpus_files()
-    report = BuildReport(files=len(files))
-    present = {ws.rel(p) for p in files}
+    gone = sorted(k for k in manifest.papers if k not in {ws.rel(p) for p in ws.corpus_files()})
     # Re-embedding with a new model is allowed only when every paper is re-embedded.
-    resources = _EmbedResources(
-        config,
-        store_factory or GraphStore.connect,
-        embedder_factory or embedder,
-        reset_allowed=rebuild,
-        extractor_factory=extractor_factory or (lambda c: chat_model(c, "extractor")),
-    )
-    openalex = None
-    if config.metadata.enabled:
-        factory = metadata_client_factory or (lambda c: OpenAlexClient(c.metadata.mailto))
-        openalex = factory(config)
+    resources = _EmbedResources(config, reset_allowed=rebuild)
+    openalex = OpenAlexClient(config.metadata.mailto) if config.metadata.enabled else None
     try:
+        if gone:
+            _remove_papers(ws, manifest, gone, resources.open()[0])
+        if rebuild:
+            ws.clear_build_cache()
+            ws.ensure_subdirs()
+            manifest = Manifest.load(ws.manifest_path)
+        files = ws.corpus_files()
+        report = BuildReport(files=len(files), removed=gone)
+        present = {ws.rel(p) for p in files}
         for path in files:
-            _build_one(
-                ws,
-                config,
-                manifest,
-                path,
-                present,
-                resources,
-                openalex,
-                report,
-                on_file,
-            )
+            _build_one(ws, config, manifest, path, present, resources, openalex, report, on_file)
         if resources.store is not None:
             if config.extraction.enabled:
                 _resolve_and_write(ws, config, manifest, present, resources, report)
@@ -196,6 +174,18 @@ def build(
         if openalex is not None:
             openalex.close()
     return report
+
+
+def _remove_papers(ws: Workspace, manifest: Manifest, keys: list[str], store: GraphStore) -> None:
+    """Delete each paper from Neo4j, its cache files, and its manifest entry."""
+    for key in keys:
+        pid = manifest.papers[key].get("paper_id")
+        if pid:
+            store.delete_paper(pid)
+            for folder in (ws.parsed_dir, ws.chunks_dir, ws.metadata_dir, ws.extraction_dir):
+                (folder / cache_name(pid)).unlink(missing_ok=True)
+        del manifest.papers[key]
+        manifest.save()
 
 
 def _citation_inputs(ws: Workspace, manifest: Manifest, present: set[str]) -> dict[str, dict]:
@@ -533,42 +523,3 @@ def section_kind_counts(ws: Workspace) -> dict[str, int]:
         for chunk in json.loads(path.read_text()):
             counts[chunk["section_kind"]] = counts.get(chunk["section_kind"], 0) + 1
     return counts
-
-
-def ingest(
-    ws: Workspace,
-    config: Config,
-    *,
-    rebuild: bool = False,
-    on_file: Callable[[str], None] | None = None,
-    store_factory: Callable[[Config], GraphStore] | None = None,
-    **factories,
-) -> BuildReport:
-    """Bring the graph in line with data/corpus/: delete papers whose files are gone, then
-    build the rest (build skips unchanged work; rebuild redoes it, see build)."""
-    ws.ensure_subdirs()
-    manifest = Manifest.load(ws.manifest_path)
-    present = {ws.rel(p) for p in ws.corpus_files()}
-    gone = sorted(k for k in manifest.papers if k not in present)
-    if gone:
-        try:
-            store = (store_factory or GraphStore.connect)(config)
-        except StoreError as e:
-            raise BuildError(str(e)) from e
-        try:
-            for key in gone:
-                pid = manifest.papers[key].get("paper_id")
-                if pid:
-                    store.delete_paper(pid)
-                    caches = (ws.parsed_dir, ws.chunks_dir, ws.metadata_dir, ws.extraction_dir)
-                    for folder in caches:
-                        (folder / cache_name(pid)).unlink(missing_ok=True)
-                del manifest.papers[key]
-                manifest.save()
-        finally:
-            store.close()
-    report = build(
-        ws, config, rebuild=rebuild, on_file=on_file, store_factory=store_factory, **factories
-    )
-    report.removed = gone
-    return report

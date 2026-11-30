@@ -1,7 +1,10 @@
+from types import SimpleNamespace
+
 import httpx
 import pytest
 from neo4j.exceptions import AuthError, ServiceUnavailable
 
+import research_agent.checks as checks
 from research_agent.checks import (
     check_embedding_index,
     check_models,
@@ -31,8 +34,9 @@ class FakeDriver:
         return [{"version": self.version, "edition": "community"}], None, None
 
 
-def factory(driver):
-    return lambda uri, auth, connection_timeout: driver
+def use_driver(monkeypatch, driver):
+    fake = SimpleNamespace(driver=lambda uri, auth, connection_timeout: driver)
+    monkeypatch.setattr(checks, "GraphDatabase", fake)
 
 
 @pytest.fixture
@@ -42,19 +46,22 @@ def password(monkeypatch):
 
 def test_neo4j_missing_password(monkeypatch):
     monkeypatch.delenv("NEO4J_PASSWORD", raising=False)
-    result = check_neo4j(Config(), driver_factory=factory(FakeDriver()))
+    use_driver(monkeypatch, FakeDriver())
+    result = check_neo4j(Config())
     assert result.status == "fail"
     assert ".env" in result.fix
 
 
-def test_neo4j_ok(password):
-    result = check_neo4j(Config(), driver_factory=factory(FakeDriver("5.26.0")))
+def test_neo4j_ok(password, monkeypatch):
+    use_driver(monkeypatch, FakeDriver("5.26.0"))
+    result = check_neo4j(Config())
     assert result.status == "ok"
     assert "5.26.0" in result.detail
 
 
-def test_neo4j_too_old(password):
-    result = check_neo4j(Config(), driver_factory=factory(FakeDriver("5.10.0")))
+def test_neo4j_too_old(password, monkeypatch):
+    use_driver(monkeypatch, FakeDriver("5.10.0"))
+    result = check_neo4j(Config())
     assert result.status == "fail"
     assert "older" in result.detail
 
@@ -66,36 +73,41 @@ def test_neo4j_too_old(password):
         (ServiceUnavailable("down"), "docker compose up -d"),
     ],
 )
-def test_neo4j_errors(password, error, hint):
-    result = check_neo4j(Config(), driver_factory=factory(FakeDriver(error=error)))
+def test_neo4j_errors(password, monkeypatch, error, hint):
+    use_driver(monkeypatch, FakeDriver(error=error))
+    result = check_neo4j(Config())
     assert result.status == "fail"
     assert hint in result.fix
 
 
-def ollama_client(models=None, fail=False):
-    def handler(request):
+def use_ollama(monkeypatch, models=None, fail=False):
+    def get(url, timeout):
+        request = httpx.Request("GET", url)
         if fail:
             raise httpx.ConnectError("refused", request=request)
-        return httpx.Response(200, json={"models": [{"name": m} for m in models or []]})
+        body = {"models": [{"name": m} for m in models or []]}
+        return httpx.Response(200, json=body, request=request)
 
-    return httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(checks.httpx, "get", get)
 
 
-def test_ollama_all_models_pulled():
-    client = ollama_client(["gemma4:12b-mlx", "nomic-embed-text:latest"])
-    results = check_ollama(Config(), client=client)
+def test_ollama_all_models_pulled(monkeypatch):
+    use_ollama(monkeypatch, ["gemma4:12b-mlx", "nomic-embed-text:latest"])
+    results = check_ollama(Config())
     assert [r.status for r in results] == ["ok", "ok", "ok"]
 
 
-def test_ollama_missing_model():
-    results = check_ollama(Config(), client=ollama_client(["gemma4:12b-mlx"]))
+def test_ollama_missing_model(monkeypatch):
+    use_ollama(monkeypatch, ["gemma4:12b-mlx"])
+    results = check_ollama(Config())
     missing = [r for r in results if r.status == "fail"]
     assert len(missing) == 1
     assert missing[0].fix == "ollama pull nomic-embed-text"
 
 
-def test_ollama_unreachable():
-    results = check_ollama(Config(), client=ollama_client(fail=True))
+def test_ollama_unreachable(monkeypatch):
+    use_ollama(monkeypatch, fail=True)
+    results = check_ollama(Config())
     assert len(results) == 1
     assert results[0].status == "fail"
     assert "ollama serve" in results[0].fix
@@ -110,20 +122,22 @@ def test_models_check_builds_each_client():
     assert results[0].status == "fail" and "bogus/x" in results[0].detail
 
 
-def test_embedding_index_states(fake_store):
+def test_embedding_index_states(fake_store, monkeypatch):
+    monkeypatch.setattr(checks.GraphStore, "connect", classmethod(lambda cls, c: fake_store))
     config = Config()
-    assert check_embedding_index(config, lambda c: fake_store).status == "skip"
+    assert check_embedding_index(config).status == "skip"
     fake_store.meta = EmbeddingMeta("ollama/nomic-embed-text", 768)
-    result = check_embedding_index(config, lambda c: fake_store)
+    result = check_embedding_index(config)
     assert result.status == "ok" and "768" in result.detail
     fake_store.meta = EmbeddingMeta("ollama/other", 1024)
-    result = check_embedding_index(config, lambda c: fake_store)
+    result = check_embedding_index(config)
     assert result.status == "fail"
     assert "ingest --rebuild" in result.fix
 
 
-def test_embedding_index_without_neo4j():
-    def broken(config):
+def test_embedding_index_without_neo4j(monkeypatch):
+    def broken(cls, config):
         raise StoreError("down")
 
-    assert check_embedding_index(Config(), broken).status == "skip"
+    monkeypatch.setattr(checks.GraphStore, "connect", classmethod(broken))
+    assert check_embedding_index(Config()).status == "skip"

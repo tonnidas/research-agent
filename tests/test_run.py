@@ -1,12 +1,12 @@
 import json
 
 import pytest
-from conftest import FakeEmbedder, FakeExtractor, FakeOpenAlex, FakeStore, make_pdf, paper_pages
+from conftest import FakeEmbedder, FakeOpenAlex, FakeStore, make_pdf, paper_pages
 
 import research_agent.ingest.run as run_module
 from research_agent.config import Config, ModelRef
 from research_agent.db import EmbeddingMeta, StoreError
-from research_agent.ingest.run import BuildError, build, ingest, paper_statuses
+from research_agent.ingest.run import BuildError, ingest, paper_statuses
 from research_agent.workspace import Manifest, Workspace, cache_name
 
 ALL = {"parse": 2, "chunk": 2, "embed": 2, "metadata": 2, "extract": 2}
@@ -25,18 +25,18 @@ def ws(tmp_path):
 
 
 @pytest.fixture
-def run(fake_store, fake_embedder, fake_openalex, fake_extractor):
-    def _run(ws, config=None, embedder=None, **kwargs):
-        emb = embedder or fake_embedder
-        return build(
-            ws,
-            config or Config(),
-            store_factory=lambda c: fake_store,
-            embedder_factory=lambda c: emb,
-            metadata_client_factory=lambda c: fake_openalex,
-            extractor_factory=lambda c: fake_extractor,
-            **kwargs,
+def run(monkeypatch, fake_store, fake_embedder, fake_openalex, fake_extractor):
+    """ingest with Neo4j, the embedder, OpenAlex, and the extractor replaced by fakes."""
+
+    def _run(ws, config=None, *, embedder=None, openalex=None, **kwargs):
+        emb, oa = embedder or fake_embedder, openalex or fake_openalex
+        monkeypatch.setattr(
+            run_module.GraphStore, "connect", classmethod(lambda cls, c: fake_store)
         )
+        monkeypatch.setattr(run_module, "embedder", lambda c: emb)
+        monkeypatch.setattr(run_module, "OpenAlexClient", lambda mailto=None: oa)
+        monkeypatch.setattr(run_module, "chat_model", lambda c, role: fake_extractor)
+        return ingest(ws, config or Config(), **kwargs)
 
     return _run
 
@@ -96,19 +96,15 @@ def test_embedding_model_change_with_full_reembed(ws, run, fake_store):
     assert fake_store.meta == EmbeddingMeta("fake/other", 8)
 
 
-def test_unreachable_store_stops_build(ws):
-    def broken(config):
+def test_unreachable_store_stops_build(ws, monkeypatch):
+    def broken(cls, config):
         raise StoreError("cannot connect")
 
+    monkeypatch.setattr(run_module.GraphStore, "connect", classmethod(broken))
+    monkeypatch.setattr(run_module, "embedder", lambda c: FakeEmbedder())
+    monkeypatch.setattr(run_module, "OpenAlexClient", lambda mailto=None: FakeOpenAlex())
     with pytest.raises(BuildError, match="cannot connect"):
-        build(
-            ws,
-            Config(),
-            store_factory=broken,
-            embedder_factory=lambda c: FakeEmbedder(),
-            metadata_client_factory=lambda c: None,
-            extractor_factory=lambda c: FakeExtractor(),
-        )
+        ingest(ws, Config())
     # Parse and chunk for the first file were saved before the stop.
     manifest = Manifest.load(ws.manifest_path)
     assert sorted(manifest.papers["corpus/2006.04131.pdf"]["stages"]) == ["chunk", "parse"]
@@ -180,16 +176,8 @@ def test_metadata_cached_and_rewritten_without_refetch(ws, run, fake_store, fake
     assert len(fake_openalex.lookups) == 2
 
 
-def test_metadata_not_found_is_recorded(ws, fake_store, fake_embedder):
-    oa = FakeOpenAlex(not_found={"2006.04131"})
-    build(
-        ws,
-        Config(),
-        store_factory=lambda c: fake_store,
-        embedder_factory=lambda c: fake_embedder,
-        metadata_client_factory=lambda c: oa,
-        extractor_factory=lambda c: FakeExtractor(),
-    )
+def test_metadata_not_found_is_recorded(ws, run, fake_store):
+    run(ws, openalex=FakeOpenAlex(not_found={"2006.04131"}))
     assert fake_store.paper_metadata_status("2006.04131") == "not_found"
     assert fake_store.paper_metadata_status("2010.13902") == "found"
     assert all(s.state == "built" for s in paper_statuses(ws, Config()))
@@ -198,20 +186,13 @@ def test_metadata_not_found_is_recorded(ws, fake_store, fake_embedder):
 def test_metadata_disabled(ws, run, fake_openalex):
     config = Config()
     config.metadata.enabled = False
-    report = build(
-        ws,
-        config,
-        store_factory=lambda c: FakeStore(),
-        embedder_factory=lambda c: FakeEmbedder(),
-        metadata_client_factory=lambda c: fake_openalex,
-        extractor_factory=lambda c: FakeExtractor(),
-    )
+    report = run(ws, config)
     assert report.ran["metadata"] == 0 and report.skipped["metadata"] == 2
     assert fake_openalex.lookups == []
     assert all(s.state == "built" for s in paper_statuses(ws, config))
 
 
-def test_citations_found_from_reference_titles(tmp_path, fake_store, fake_embedder, fake_openalex):
+def test_citations_found_from_reference_titles(tmp_path, run, fake_store):
     ws = Workspace(tmp_path)
     ws.corpus_dir.mkdir(parents=True)
     cited = paper_pages()
@@ -220,14 +201,7 @@ def test_citations_found_from_reference_titles(tmp_path, fake_store, fake_embedd
     citing[2][-1] = ("[1] B. Author. Adaptive views for graph contrastive learning. 2021.", 10)
     make_pdf(ws.corpus_dir / "2101.00001.pdf", cited)
     make_pdf(ws.corpus_dir / "2101.00002.pdf", citing)
-    report = build(
-        ws,
-        Config(),
-        store_factory=lambda c: fake_store,
-        embedder_factory=lambda c: fake_embedder,
-        metadata_client_factory=lambda c: fake_openalex,
-        extractor_factory=lambda c: FakeExtractor(),
-    )
+    report = run(ws)
     assert report.citations == 1
     assert fake_store.citations == [("2101.00002", "2101.00001", "reference_title")]
 
@@ -308,21 +282,13 @@ def test_resolution_disabled_keeps_every_name(ws, run):
     assert report.resolution["mentions"] == report.resolution["entities"]
 
 
-def test_ingest_removes_deleted_files_and_builds_new_ones(
-    ws, fake_store, fake_embedder, fake_openalex, fake_extractor
-):
-    factories = dict(
-        store_factory=lambda c: fake_store,
-        embedder_factory=lambda c: fake_embedder,
-        metadata_client_factory=lambda c: fake_openalex,
-        extractor_factory=lambda c: fake_extractor,
-    )
-    build(ws, Config(), **factories)
+def test_ingest_removes_deleted_files_and_builds_new_ones(ws, run, fake_store):
+    run(ws)
     assert set(fake_store.papers) == {"2010.13902", "2006.04131"}
 
     (ws.corpus_dir / "2010.13902.pdf").unlink()
     make_pdf(ws.corpus_dir / "2101.00003.pdf", paper_pages())
-    report = ingest(ws, Config(), **factories)
+    report = run(ws)
 
     assert report.removed == ["corpus/2010.13902.pdf"]
     assert fake_store.deleted == ["2010.13902"]
@@ -333,5 +299,5 @@ def test_ingest_removes_deleted_files_and_builds_new_ones(
     for folder in (ws.parsed_dir, ws.chunks_dir, ws.extraction_dir):
         assert not (folder / cache_name("2010.13902")).exists()
 
-    again = ingest(ws, Config(), **factories)
+    again = run(ws)
     assert again.removed == [] and again.ran == NONE
