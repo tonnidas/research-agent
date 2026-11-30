@@ -40,6 +40,7 @@ console = Console()
 
 API_HOST = "127.0.0.1"
 API_PORT = 8000
+UI_PORT = 8501
 
 
 @app.callback()
@@ -398,56 +399,89 @@ def mcp() -> None:
 
 
 @app.command()
-def serve(
-    no_ui: bool = typer.Option(False, "--no-ui", help="Start the API alone."),
-    port: int = typer.Option(API_PORT, "--port", min=1, max=65535, help="API port."),
-    ui_port: int = typer.Option(8501, "--ui-port", min=1, max=65535, help="Streamlit port."),
-) -> None:
-    """Start the local API and the Streamlit app on 127.0.0.1 (--no-ui: the API alone)."""
+def serve() -> None:
+    """Start the API and the Streamlit app on 127.0.0.1. Both log to this terminal, each
+    line tagged api or ui; Ctrl-C stops both."""
     import os
+    import signal
     import subprocess
     import sys
+    import threading
 
-    import uvicorn
-
-    from .api.app import Services, create_app
     from .ui.client import API_ENV
 
     ws = current_workspace()
     config = _load_workspace_config(ws)
     _preflight(ws, config)
-    # Loopback only, with no option to widen it: the API has no login.
-    if no_ui:
-        console.print(f"API docs: http://{API_HOST}:{port}/docs")
-        uvicorn.run(create_app(Services(ws, config)), host=API_HOST, port=port, log_level="info")
-        return
-    server = _start_api(ws, config, port)
-    api_url = f"http://{API_HOST}:{port}"
+    for port in (API_PORT, UI_PORT):
+        _check_port_free(port)
+    _log_to_terminal()
+    server, thread = _start_api(ws, config)
+    console.print(
+        f"API: http://{API_HOST}:{API_PORT} (docs at /docs)\nUI:  http://{API_HOST}:{UI_PORT}"
+    )
+    app_file = Path(__file__).parent / "ui" / "streamlit_app.py"
+    # Streamlit binds every interface unless told otherwise. -P keeps the current
+    # directory off sys.path: from the repo root, research_agent.py would shadow the
+    # research_agent package.
+    cmd = [
+        sys.executable, "-P", "-m", "streamlit", "run", str(app_file),
+        "--server.address", API_HOST,
+        "--server.port", str(UI_PORT),
+        "--server.headless", "true",
+        "--browser.gatherUsageStats", "false",
+    ]  # fmt: skip
+    env = {**os.environ, API_ENV: f"http://{API_HOST}:{API_PORT}"}
+    ui = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def forward() -> None:
+        for line in ui.stdout:
+            print(f"[ui] {line}", end="", flush=True)
+
+    threading.Thread(target=forward, name="ui", daemon=True).start()
     code = 0
     try:
-        app_file = Path(__file__).parent / "ui" / "streamlit_app.py"
-        console.print(f"Streamlit app: http://{API_HOST}:{ui_port}")
-        # Streamlit binds every interface unless told otherwise. -P keeps the current
-        # directory off sys.path: from the repo root, research_agent.py would shadow the
-        # research_agent package.
-        cmd = [
-            sys.executable, "-P", "-m", "streamlit", "run", str(app_file),
-            "--server.address", API_HOST,
-            "--server.port", str(ui_port),
-            "--server.headless", "true",
-            "--browser.gatherUsageStats", "false",
-        ]  # fmt: skip
-        code = subprocess.call(cmd, env={**os.environ, API_ENV: api_url})
+        code = ui.wait()
     except KeyboardInterrupt:
-        pass
+        # In a terminal Ctrl-C reaches Streamlit too; a signal sent to this process
+        # alone does not, so pass it on and do not wait forever.
+        ui.send_signal(signal.SIGINT)
+        try:
+            ui.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            ui.kill()
     finally:
-        _stop_api(*server)
+        server.should_exit = True
+        thread.join(timeout=15)
     raise typer.Exit(code)
 
 
-def _start_api(ws: Workspace, config, port: int):
-    """The API in a thread of this process, behind the web UI. Returns (server, thread)."""
+def _check_port_free(port: int) -> None:
     import socket
+
+    with socket.socket() as probe:
+        if probe.connect_ex((API_HOST, port)) == 0:
+            console.print(f"[red]Port {port} is in use.[/red] Stop the process using it.")
+            raise typer.Exit(code=1)
+
+
+def _log_to_terminal() -> None:
+    """The API's logs on this terminal, each line prefixed with its thread name (api)."""
+    import logging
+
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("[%(threadName)s] %(levelname)s %(message)s"))
+    for name in ("uvicorn", "uvicorn.access"):
+        logger = logging.getLogger(name)
+        logger.handlers = [handler]
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+
+
+def _start_api(ws: Workspace, config):
+    """The API on 127.0.0.1:API_PORT in a thread named api. Returns (server, thread).
+
+    Loopback only, with no option to widen it: the API has no login."""
     import threading
     import time
 
@@ -455,31 +489,23 @@ def _start_api(ws: Workspace, config, port: int):
 
     from .api.app import Services, create_app
 
-    with socket.socket() as probe:
-        if probe.connect_ex((API_HOST, port)) == 0:
-            console.print(
-                f"[red]Port {port} is in use.[/red] Stop the other process, or pass "
-                "--port with a free port."
-            )
-            raise typer.Exit(code=1)
+    # log_config=None keeps the handler from _log_to_terminal.
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(Services(ws, config)), host=API_HOST, port=port, log_level="warning"
+            create_app(Services(ws, config)),
+            host=API_HOST,
+            port=API_PORT,
+            log_level="info",
+            log_config=None,
         )
     )
     thread = threading.Thread(target=server.run, name="api", daemon=True)
     thread.start()
     for _ in range(100):  # up to 10 s
         if server.started:
-            console.print(f"API: http://{API_HOST}:{port} (docs at /docs)")
             return server, thread
         if not thread.is_alive():
             break
         time.sleep(0.1)
-    console.print("[red]The API did not start.[/red] Run `serve --no-ui` to see its error.")
+    console.print("[red]The API did not start.[/red] See the [api] log above.")
     raise typer.Exit(code=1)
-
-
-def _stop_api(server, thread) -> None:
-    server.should_exit = True
-    thread.join(timeout=15)
