@@ -22,15 +22,12 @@ research_agent/
 ├── docker-compose.yml     # Neo4j
 ├── src/research_agent/
 │   ├── cli.py             # every command
-│   ├── ingest/            # parse, chunk, embed, metadata, extract, resolve
-│   ├── retrieval/         # passage search, graph retrieval, fusion, adaptive retrieval
-│   ├── answer.py          # answer generation and citation checks
-│   ├── agent_tools.py     # chat agent: search_papers plus the MCP tools
-│   ├── chat.py            # chat history (data/chat.json)
+│   ├── core/              # config, models, Neo4j store and graph schema, data paths, preflight checks
+│   ├── ingest/            # parse, chunk, metadata, extract, resolve, the build manifest, run
+│   ├── retrieval/         # passage and graph search, adaptive strategy, answer step, corpus read functions
+│   ├── chat/              # chat agent, chat history (data/chat.json), MCP server
 │   ├── eval/              # benchmark and report
-│   ├── api/               # FastAPI service
-│   ├── tools.py           # corpus search and read functions (the MCP tools)
-│   ├── mcp_server.py      # MCP server (stdio) over tools.py
+│   ├── api/               # FastAPI service and background ingest jobs
 │   └── ui/                # Streamlit app
 ├── tests/
 └── data/                  # everything local (not in git)
@@ -181,7 +178,7 @@ Each command has its own section below, step by step. Paths are relative to the 
 ## Chat
 
 1. A message arrives at `POST /chat` (the Chat page). On the first message, the API builds the chat agent and starts the MCP server in the same process, on the same Neo4j connection and model clients as the other routes.
-2. The `agent_tools` LangGraph agent runs one turn:
+2. The chat agent (`chat/agent.py`, a LangGraph graph) runs one turn:
 
    ```text
    START --> agent --search_papers--> tools --> reply --> END
@@ -235,7 +232,7 @@ Each command has its own section below, step by step. Paths are relative to the 
    ```
 
 2. The client starts `research_agent.py mcp` as a subprocess over stdio (no network port) and lists its tools.
-3. The client's model decides which tools to call and writes the answer itself; the server never answers. Every tool is read-only and returns JSON. The logic lives in `src/research_agent/tools.py`; `mcp_server.py` only registers it.
+3. The client's model decides which tools to call and writes the answer itself; the server never answers. Every tool is read-only and returns JSON. The logic lives in `retrieval/corpus.py`; `chat/mcp_server.py` only registers it.
    - `search_passages(query, k)`: Strategies step 1's passage search (Neo4j vector index + full-text BM25, merged by RRF), then Cohere rerank to `k` (max 20).
    - `search_graph(question, k)`: Strategies step 1's graph search with path templates only, then rerank. If the question names no entity in the graph, it returns nothing with a note; there is no Text2Cypher inside the server.
    - `graph_schema()`: relationship patterns read from Neo4j, plus properties and Cypher rules, for the client to write its own query.
