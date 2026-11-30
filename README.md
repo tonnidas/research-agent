@@ -31,7 +31,7 @@ research_agent/
 │   ├── api/               # FastAPI service
 │   ├── tools.py           # corpus search and read functions (the MCP tools)
 │   ├── mcp_server.py      # MCP server (stdio) over tools.py
-│   └── ui/                # Streamlit app and Gradio graph explorer
+│   └── ui/                # Streamlit app
 ├── tests/
 └── data/                  # everything local (not in git)
     ├── corpus/            # your PDFs
@@ -94,7 +94,7 @@ python research_agent.py serve                 # API and web UI: http://127.0.0.
 | `sync` | Apply added, changed, or removed PDFs. |
 | `status` | Per-paper build status and counts. |
 | `eval` | Run the benchmark in `data/eval/` and write a report. |
-| `serve` | Local API and web UI; `--ui gradio` or `--ui none` (API only). |
+| `serve` | Local API and the Streamlit app; `--no-ui` for the API only. |
 | `mcp` | MCP server over stdio, for MCP clients. |
 
 ### Web UI
@@ -103,7 +103,7 @@ python research_agent.py serve                 # API and web UI: http://127.0.0.
 python research_agent.py serve               # http://127.0.0.1:8501
 ```
 
-`serve` starts the API on `127.0.0.1:8000` (docs at `/docs`) and the Streamlit app (Library, Chat, Explore, Evaluation); Ctrl-C stops both. `--ui gradio` opens the Gradio graph explorer on port 7860 instead; `--ui none` starts the API alone.
+`serve` starts the API on `127.0.0.1:8000` (docs at `/docs`) and the Streamlit app (Library, Chat, Explore, Evaluation); Ctrl-C stops both. `--no-ui` starts the API alone.
 
 ### MCP Server
 
@@ -283,12 +283,11 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
 
 ### Serve
 
-1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host or Origin is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Ctrl-C stops both. `--ui none` starts the API alone.
+1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host or Origin is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Ctrl-C stops both. `--no-ui` starts the API alone.
 2. **Library page:** upload PDFs (`POST /documents` writes to `data/corpus/`), click Sync (`POST /sync` runs the Sync steps as a background job), and click Refresh (`GET /jobs/{id}`) until it is done.
-3. **Chat page:** the page loads the saved chat history (`GET /chat`), the same one the CLI uses, with tool calls, citations, and traces, and no model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4 with the MCP server in the same process and saves the turn. **Archive chat history** (`POST /chat/archive`) moves the history to `data/chat_archive_<time>.json`.
+3. **Chat page:** the page loads the saved chat history (`GET /chat`) with tool calls, citations, and traces, and no model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4 with the MCP server in the same process and saves the turn. **Archive chat history** (`POST /chat/archive`) moves the history to `data/chat_archive_<time>.json`.
 4. **Explore page:** type an entity (`/entities/search`, then the neighborhood endpoint), see the graph, and read an edge's evidence (`/chunks/{id}`).
 5. **Evaluation page:** pick a run (`/eval/runs`) and see its tables and report.
-6. `serve --ui gradio` instead opens a graph explorer on 127.0.0.1:7860: type an entity and the hops, see the graph, and pick an edge to read its evidence (the same API calls as the Explore page).
 
 ### MCP
 

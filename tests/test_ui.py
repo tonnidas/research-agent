@@ -7,7 +7,6 @@ from streamlit.testing.v1 import AppTest
 from test_api import LOCAL, services
 
 from research_agent.api.app import create_app
-from research_agent.ui import gradio_app
 from research_agent.ui.client import ApiClient, ApiError, check_api_url
 from research_agent.workspace import Workspace
 
@@ -96,15 +95,3 @@ def test_evaluation_page_shows_runs(api):
     at.sidebar.radio[0].set_value("Evaluation").run()
     assert not at.exception
     assert at.selectbox[0].value.startswith("20261126T074227Z")
-
-
-def test_gradio_explore_finds_entity_and_reads_evidence(api):
-    heading, graph, edge, edges = gradio_app.explore(api, "GRACE", 1)
-    assert heading.startswith("### GRACE (Method)")
-    assert "<iframe srcdoc=" in graph
-    assert edge["value"] == "GRACE -EVALUATED_ON-> Cora"
-    text = gradio_app.evidence(api, edge["value"], edges)
-    assert "p1:1:0" in text and "text of p1:1:0" in text
-    missing, _, _, none = gradio_app.explore(api, "Nope", 1)
-    assert missing.startswith("No entity named") and none == {}
-    gradio_app.build(api)  # the Blocks layout builds without launching

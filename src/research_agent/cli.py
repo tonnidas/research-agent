@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from enum import StrEnum
 from pathlib import Path
 
 import typer
@@ -41,12 +40,6 @@ console = Console()
 
 API_HOST = "127.0.0.1"
 API_PORT = 8000
-
-
-class UiApp(StrEnum):
-    streamlit = "streamlit"
-    gradio = "gradio"
-    none = "none"
 
 
 @app.callback()
@@ -406,11 +399,11 @@ def mcp() -> None:
 
 @app.command()
 def serve(
-    ui: UiApp = typer.Option(UiApp.streamlit, "--ui", help="streamlit, gradio, or none."),
+    no_ui: bool = typer.Option(False, "--no-ui", help="Start the API alone."),
     port: int = typer.Option(API_PORT, "--port", min=1, max=65535, help="API port."),
-    ui_port: int | None = typer.Option(None, "--ui-port", min=1, max=65535),
+    ui_port: int = typer.Option(8501, "--ui-port", min=1, max=65535, help="Streamlit port."),
 ) -> None:
-    """Start the local API and a web UI on 127.0.0.1 (--ui none: the API alone)."""
+    """Start the local API and the Streamlit app on 127.0.0.1 (--no-ui: the API alone)."""
     import os
     import subprocess
     import sys
@@ -424,7 +417,7 @@ def serve(
     config = _load_workspace_config(ws)
     _preflight(ws, config)
     # Loopback only, with no option to widen it: the API has no login.
-    if ui == UiApp.none:
+    if no_ui:
         console.print(f"API docs: http://{API_HOST}:{port}/docs")
         uvicorn.run(create_app(Services(ws, config)), host=API_HOST, port=port, log_level="info")
         return
@@ -432,14 +425,6 @@ def serve(
     api_url = f"http://{API_HOST}:{port}"
     code = 0
     try:
-        if ui == UiApp.gradio:
-            from .ui.gradio_app import main as gradio_main
-
-            ui_port = ui_port or 7860
-            console.print(f"Gradio graph explorer: http://{API_HOST}:{ui_port}")
-            gradio_main(api_url, ui_port)
-            return
-        ui_port = ui_port or 8501
         app_file = Path(__file__).parent / "ui" / "streamlit_app.py"
         console.print(f"Streamlit app: http://{API_HOST}:{ui_port}")
         # Streamlit binds every interface unless told otherwise. -P keeps the current
@@ -491,7 +476,7 @@ def _start_api(ws: Workspace, config, port: int):
         if not thread.is_alive():
             break
         time.sleep(0.1)
-    console.print("[red]The API did not start.[/red] Run `serve --ui none` to see its error.")
+    console.print("[red]The API did not start.[/red] Run `serve --no-ui` to see its error.")
     raise typer.Exit(code=1)
 
 

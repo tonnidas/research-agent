@@ -33,13 +33,12 @@ dependencies = [
 bedrock = ["langchain-aws>=1.0"]
 # The LightRAG baseline (eval --strategies lightrag).
 lightrag = ["lightrag-hku>=1.5.8"]
-ui = ["streamlit>=1.40", "gradio>=5"]
+ui = ["streamlit>=1.40"]
 dev = [
     "pytest>=8",
     "ruff>=0.5",
-    # The UI tests drive both apps.
+    # The UI tests drive the Streamlit app.
     "streamlit>=1.40",
-    "gradio>=5",
 ]
 
 [tool.setuptools.packages.find]
