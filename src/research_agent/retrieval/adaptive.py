@@ -9,7 +9,6 @@ classify -> plan -> retrieve -> check_evidence --enough--> passages
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
@@ -18,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..db import ChunkHit, GraphStore
 from ..models import Embedder
-from .evidence import format_evidence
+from .evidence import Retrieved, format_evidence
 from .graph import Fact, graph_retrieve, render_facts
 from .search import Search, rrf
 
@@ -248,18 +247,6 @@ def build_agent(
     return g.compile()
 
 
-@dataclass
-class AdaptiveResult:
-    hits: list[ChunkHit]
-    # Graph facts whose passages are among the hits, as text for the answer prompt.
-    facts: list[str]
-    paths: list[str]
-    # False when check_evidence never passed; the caller still answers from hits.
-    enough: bool
-    retrieval: dict = field(default_factory=dict)
-    tokens: int = 0
-
-
 def adaptive_retrieve(
     question: str,
     *,
@@ -268,7 +255,7 @@ def adaptive_retrieve(
     agent_llm: BaseChatModel,
     top_k: int,
     search: Search | None = None,
-) -> AdaptiveResult:
+) -> Retrieved:
     """Plan and check retrieval with the agent model; no answer."""
     search = search or Search()
     agent = build_agent(store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search)
@@ -289,11 +276,7 @@ def adaptive_retrieve(
         "search": search.describe(),
         "hits": [h.id for h in hits],
     }
-    return AdaptiveResult(
-        hits=hits,
-        facts=facts,
-        paths=state.get("paths", []),
-        enough=bool(state.get("enough")),
-        retrieval=retrieval,
-        tokens=state.get("tokens", 0),
-    )
+    # Even when the evidence check never passed, the answer model gets the best
+    # passages: it answers what they support or replies NOT_SUPPORTED.
+    agent = {"tokens": state.get("tokens", 0), "evidence_enough": bool(state.get("enough"))}
+    return Retrieved(hits, facts, state.get("paths", []), retrieval, agent)

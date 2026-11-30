@@ -10,7 +10,7 @@ from langchain_core.language_models import BaseChatModel
 from .db import ChunkHit, GraphStore
 from .models import Embedder
 from .retrieval.adaptive import adaptive_retrieve
-from .retrieval.evidence import check_citations, format_evidence, pages
+from .retrieval.evidence import Retrieved, check_citations, format_evidence, pages
 from .retrieval.graph import graph_retrieve, render_facts
 from .retrieval.search import Search, rrf
 
@@ -103,17 +103,6 @@ def generate_answer(
     return {"text": text.strip(), "refused": refused, "usage": message.usage_metadata or {}}
 
 
-@dataclass
-class Retrieved:
-    """What a strategy found: the passages for the answer step, and its trace."""
-
-    hits: list[ChunkHit]
-    facts: list[str] = field(default_factory=list)  # graph facts for the answer prompt
-    paths: list[str] = field(default_factory=list)  # graph paths, for the result
-    retrieval: dict = field(default_factory=dict)  # trace["retrieval"]
-    agent: dict | None = None  # trace["agent"]: the adaptive strategy's own LLM use
-
-
 def _vector(question, store, emb, top_k, search) -> Retrieved:
     hits = search.rank(question, search.passages(store, emb, question, search.candidates), top_k)
     return Retrieved(
@@ -156,13 +145,9 @@ def _hybrid(question, store, emb, top_k, search, agent_llm) -> Retrieved:
 def _adaptive(question, store, emb, top_k, search, agent_llm) -> Retrieved:
     if agent_llm is None:
         raise ValueError("the adaptive strategy needs the agent model")
-    p = adaptive_retrieve(
+    return adaptive_retrieve(
         question, store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search
     )
-    # Even when the evidence check never passed, the answer model gets the best
-    # passages: it answers what they support or replies NOT_SUPPORTED.
-    agent = {"tokens": p.tokens, "evidence_enough": p.enough}
-    return Retrieved(p.hits, p.facts, p.paths, p.retrieval, agent)
 
 
 def ask(

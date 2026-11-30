@@ -1,9 +1,9 @@
-"""Numbered evidence for the answer prompt, and citation parsing."""
+"""What a strategy retrieved, numbered evidence for the answer prompt, and citation parsing."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..db import ChunkHit
 
@@ -13,6 +13,17 @@ _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 # Bracketed labels used as if they were citations, e.g. [Graph facts]. Markdown
 # links, [text](url), are left alone.
 _NON_PASSAGE_RE = re.compile(r"\s*\[([^\[\]\d][^\[\]]{0,40})\](?!\()")
+
+
+@dataclass
+class Retrieved:
+    """What a strategy found: the passages for the answer step, and its trace."""
+
+    hits: list[ChunkHit]
+    facts: list[str] = field(default_factory=list)  # graph facts for the answer prompt
+    paths: list[str] = field(default_factory=list)  # graph paths, for the result
+    retrieval: dict = field(default_factory=dict)  # trace["retrieval"]
+    agent: dict | None = None  # trace["agent"]: the adaptive strategy's own LLM use
 
 
 def pages(hit: ChunkHit) -> str:
