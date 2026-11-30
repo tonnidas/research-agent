@@ -7,13 +7,8 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .answer import REFUSED_REPLY, AnswerResult
+from .answer import AnswerResult
 from .workspace import write_json_atomic
-
-
-def reply_text(answer: AnswerResult) -> str:
-    """What the agent sees as its earlier reply in the conversation."""
-    return REFUSED_REPLY if answer.refused else answer.answer
 
 
 class ChatHistory:
@@ -32,9 +27,7 @@ class ChatHistory:
 
     def pairs(self) -> list[tuple[str, str]]:
         """(message, reply) for each turn, for the agent's context."""
-        return [
-            (t["message"], reply_text(AnswerResult.from_dict(t["answer"]))) for t in self.turns()
-        ]
+        return [(t["message"], AnswerResult.from_dict(t["answer"]).reply) for t in self.turns()]
 
     def append(self, message: str, answer: AnswerResult) -> dict:
         turn = {

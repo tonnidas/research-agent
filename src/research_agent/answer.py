@@ -59,6 +59,11 @@ class AnswerResult:
     trace: dict = field(default_factory=dict)
     graph_paths: list[str] = field(default_factory=list)
 
+    @property
+    def reply(self) -> str:
+        """The turn's reply: the answer, or REFUSED_REPLY; later turns show it to the agent."""
+        return REFUSED_REPLY if self.refused else self.answer
+
     def to_dict(self) -> dict:
         return asdict(self)
 

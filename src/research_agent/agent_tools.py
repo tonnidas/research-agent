@@ -37,7 +37,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import BaseModel, Field
 
 from . import tools
-from .answer import NOT_SUPPORTED, REFUSED_REPLY, AnswerResult, Citation, ask
+from .answer import NOT_SUPPORTED, AnswerResult, Citation, ask
 from .config import Config
 from .db import ChunkHit
 from .mcp_server import build_server
@@ -272,8 +272,7 @@ class ToolAgent:
         def reply(state: AgentState, config) -> dict:
             """search_papers' answer, as the turn's final message for later turns."""
             answer = self._answers[config["configurable"]["thread_id"]]
-            text = REFUSED_REPLY if answer.refused else answer.answer
-            return {"messages": [AIMessage(text)]}
+            return {"messages": [AIMessage(answer.reply)]}
 
         def route(state: AgentState) -> str:
             last = state["messages"][-1]
