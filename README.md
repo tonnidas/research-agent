@@ -49,8 +49,7 @@ research_agent/
    ```bash
    conda env create -f environment.yml   # first time only
    conda activate research_agent
-   pip install -e ".[dev,bedrock]"       # bedrock: the committed config.yaml uses it
-   pip install -e ".[lightrag]"          # optional: the LightRAG baseline for eval
+   pip install -e ".[dev]"
    ```
 
 2. Pull the embedding model (and `gemma4:12b-mlx` if `config.yaml` uses Ollama for chat):
@@ -214,7 +213,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
    - It merges duplicate names: rules first (variants, abbreviations), then embedding similarity confirmed by an LLM call. Decisions are cached in `data/cache/resolution.json`.
    - It writes entity nodes and relationship edges to Neo4j. Each edge stores `source_chunk_ids`, the passages that state it.
 10. It prints a table of stages run or skipped, plus the graph counts.
-11. **LightRAG** (optional, `init --lightrag`, needs the `lightrag` extra): it indexes every chunk LightRAG does not have yet into `data/lightrag/`, for `eval --strategies lightrag`. LightRAG extracts its own entity graph with the extractor model, about two LLM calls per chunk (`MAX_GLEANING=0` halves that), and a rerun continues where it stopped.
+11. **LightRAG** (optional, `init --lightrag`): it indexes every chunk LightRAG does not have yet into `data/lightrag/`, for `eval --strategies lightrag`. LightRAG extracts its own entity graph with the extractor model, about two LLM calls per chunk (`MAX_GLEANING=0` halves that), and a rerun continues where it stopped.
 
 ### Sync
 
