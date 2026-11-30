@@ -258,7 +258,7 @@ class PipelineResult:
     # Graph facts whose passages are among the hits, as text for the answer prompt.
     facts: list[str]
     paths: list[str]
-    # False when check_evidence never passed; the caller refuses without answering.
+    # False when check_evidence never passed; the caller still answers from hits.
     enough: bool
     retrieval: dict = field(default_factory=dict)
     tokens: int = 0
