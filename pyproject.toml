@@ -23,22 +23,21 @@ dependencies = [
     "langchain-aws>=1.0",
     "langchain-core>=1.0",
     "langchain-ollama>=1.0",
+    # Other chat providers: install their LangChain package, e.g. pip install langchain-openai.
     "langgraph>=1.0",
     "pyvis>=0.3",
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "python-multipart>=0.0.9",
     "fastmcp>=4",
+    # serve runs the Streamlit app.
+    "streamlit>=1.40",
 ]
 
 [project.optional-dependencies]
-# Other chat providers: install their LangChain package, e.g. pip install langchain-openai.
-ui = ["streamlit>=1.40"]
 dev = [
     "pytest>=8",
     "ruff>=0.5",
-    # The UI tests drive the Streamlit app.
-    "streamlit>=1.40",
 ]
 
 [tool.setuptools.packages.find]
@@ -46,10 +45,6 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = [
-    "integration: needs a running Neo4j and Ollama",
-]
-addopts = "-m 'not integration'"
 filterwarnings = [
     # Raised by PyMuPDF's SWIG bindings on import; not actionable here.
     "ignore:builtin type .* has no __module__ attribute:DeprecationWarning",

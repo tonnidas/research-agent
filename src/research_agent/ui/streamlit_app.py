@@ -1,6 +1,6 @@
 """Streamlit app: Library, Chat, Explore, Evaluation. Every action is an API call.
 
-Run with `research_agent.py ui`, which binds Streamlit to 127.0.0.1.
+Run with `research_agent.py serve`, which binds Streamlit to 127.0.0.1.
 """
 
 from __future__ import annotations
@@ -117,7 +117,7 @@ def show_turn(turn: dict) -> None:
 
 
 def chat_page(api: ApiClient) -> None:
-    """The one shared chat (the CLI's too), loaded from the API's saved history."""
+    """The one shared chat, loaded from the API's saved history."""
     st.header("Chat")
     if st.button("Archive chat history"):
         archived = api.archive_chat()

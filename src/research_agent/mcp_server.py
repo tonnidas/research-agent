@@ -1,8 +1,8 @@
 """MCP server: search and read the paper corpus. The logic lives in tools.py.
 
-Runs over stdio only (`research_agent.py mcp`): the MCP client starts it as a
-subprocess, so it opens no network port. Every tool is read-only; the only model
-call is the reranker. Answering is the agent's job, not the server's.
+MCP clients start it over stdio (`research_agent.py mcp`); the chat agent runs it in
+process. Neither opens a network port. Every tool is read-only; the only model call is
+the reranker. Answering is the agent's job, not the server's.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Entry point: python research_agent.py <command>. Run from inside a work directory."""
+"""Entry point: python research_agent.py <command>."""
 
 import sys
 from pathlib import Path

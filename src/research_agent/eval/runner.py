@@ -1,4 +1,4 @@
-"""Runs the benchmark for each strategy and writes results, a report, and a judge sample."""
+"""Runs the benchmark for each strategy and writes results and a report."""
 
 from __future__ import annotations
 

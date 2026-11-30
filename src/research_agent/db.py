@@ -577,7 +577,7 @@ class GraphStore:
         return records[0]["id"] if records else None
 
     def mention_chunks(self, label: str, node_id: str, limit: int = 2) -> list[str]:
-        """Chunks that mention an extracted entity, most-cited papers first."""
+        """Chunks that mention an extracted entity, earliest in the paper first."""
         if label not in ENTITY_TYPES:
             return []
         records = self._run(
