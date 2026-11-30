@@ -1,31 +1,28 @@
 neo4j:
   uri: bolt://127.0.0.1:7687
-# Each model role names a LangChain provider (init_chat_model / init_embeddings), a
-# model, and params for that provider's model class.
 models:
   answer:
-    provider: bedrock_converse
-    model: us.anthropic.claude-sonnet-5-5
-    params: {region_name: us-west-2, max_tokens: 1024}
+    provider: ollama
+    model: gemma4:12b-mlx
+    params: {temperature: 0, reasoning: false, num_predict: 1024}
   agent:
-    provider: bedrock_converse
-    model: us.anthropic.claude-sonnet-5-5
-    params: {region_name: us-west-2, max_tokens: 1024}
+    provider: ollama
+    model: gemma4:12b-mlx
+    params: {temperature: 0, reasoning: false, num_predict: 1024}
   extractor:
-    provider: bedrock_converse
-    model: us.anthropic.claude-sonnet-5-5
-    params: {region_name: us-west-2, max_tokens: 2048}
+    provider: ollama
+    model: gemma4:12b-mlx
+    params: {temperature: 0, reasoning: false, num_predict: 2048}
   judge:
-    provider: bedrock_converse
-    model: us.anthropic.claude-opus-5-5
-    params: {region_name: us-west-2, max_tokens: 2048}
+    provider: ollama
+    model: qwen3:8b
+    params: {temperature: 0, reasoning: false, num_predict: 2048}
   embeddings:
     provider: ollama
     model: nomic-embed-text
   reranker:
-    provider: bedrock
-    model: cohere.rerank-v3-5:0
-    params: {region_name: us-west-2}
+    provider: fastembed
+    model: BAAI/bge-reranker-v2-m3-int8
 chunking:
   target_tokens: 400
   overlap_tokens: 50

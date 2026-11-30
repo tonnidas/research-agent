@@ -50,10 +50,12 @@ research_agent/
    pip install -e ".[dev]"
    ```
 
-2. Pull the embedding model (and `gemma4:12b-mlx` if `config.yaml` uses Ollama for chat):
+2. Pull the Ollama models `config.yaml` uses:
 
    ```bash
    ollama pull nomic-embed-text
+   ollama pull gemma4:12b-mlx
+   ollama pull qwen3:8b
    ```
 
 3. Create `.env` in the repo root. Set the Neo4j password (at least 8 characters) before step 4: Neo4j stores it on first start, and changing it later has no effect. Add the API key a provider in `config.yaml` needs, under its usual name.
@@ -65,7 +67,7 @@ research_agent/
 
    Run `chmod 600 .env` so only you can read it.
 
-4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). The committed config uses Amazon Bedrock in `us-west-2` (Claude Sonnet 5.5 answers, Claude Opus 5.5 judges, Cohere Rerank), which needs AWS credentials. To run fully local, use `provider: ollama` for every chat role (with `num_predict` instead of `max_tokens`) and `provider: fastembed` for the reranker. Every setting is listed in [Configuration](#configuration).
+4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). `config.yaml` runs fully local: `gemma4:12b-mlx` in Ollama answers, runs the agent, and extracts; `qwen3:8b` in Ollama judges; `nomic-embed-text` in Ollama embeds; and `BAAI/bge-reranker-v2-m3-int8` reranks through FastEmbed. To use Amazon Bedrock instead, set the chat roles to `provider: bedrock_converse` (for example `us.anthropic.claude-sonnet-5-5` with `params: {region_name: us-west-2, max_tokens: 1024}`) and the reranker to `provider: bedrock`, `model: cohere.rerank-v3-5:0`, `params: {region_name: us-west-2}`; this needs AWS credentials. Every setting is listed in [Configuration](#configuration).
 
 5. Create the data folder (`data/` is not in git) and start Neo4j 5.26 Community (container `research-agent-neo4j`, published on `127.0.0.1` only: 7474 console, 7687 Bolt; data in `data/neo4j/`):
 
@@ -86,7 +88,7 @@ There is no separate check command: every command except `status` runs the [pref
   - `extractor`: extracts entities and relationships during ingest, and confirms entity merges.
   - `judge`: scores answers in eval; best a different model from `answer`.
   - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
-  - `reranker` (optional): reorders the fused candidates before the `top_k` cut. `bedrock` (Cohere Rerank, with `params: {region_name: ...}`) or `fastembed` (a local ONNX cross-encoder, for example `BAAI/bge-reranker-v2-m3-int8`, downloaded on first use). LangChain has no common reranker factory, so these two are the only providers. Without it, passages keep the RRF order.
+  - `reranker` (optional): reorders the fused candidates before the `top_k` cut. `bedrock` (Cohere Rerank, with `params: {region_name: ...}`) or `fastembed` (a local ONNX cross-encoder, for example `BAAI/bge-reranker-v2-m3-int8`; preflight only checks the name, and the model, 0.57 GB for that one, downloads on the first rerank). LangChain has no common reranker factory, so these two are the only providers. Without it, passages keep the RRF order.
 - **Retrieval:** `top_k` (passages sent to the answer model) and `candidates` (passages each search gathers before fusion, reranking, and the `top_k` cut; the same with or without a reranker).
 - **Build:** `chunking` (passage size and overlap), `extraction` (on or off, and which section kinds), `resolution` (on or off, similarity threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
 - **Neo4j:** `uri`. The user (`neo4j`), the password variable (`NEO4J_PASSWORD` in `.env`), and the database (`neo4j`) are fixed by `docker-compose.yml`.
@@ -103,7 +105,7 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
 4. **Models:** every role's model client is built, without a model call. An unknown provider, a missing provider package, or a missing API key fails here. An expired AWS token shows up only on the first Bedrock call.
 5. **Ollama:** only if a role uses Ollama. The server must be reachable (`params.base_url`, default `http://127.0.0.1:11434`) and every Ollama model in the config pulled.
 6. **Embedding index:** the Neo4j vector index must have been built with the configured embedding model and dimension (skipped before the first build). `ingest --rebuild` ignores a mismatch, since it re-embeds.
-7. **All pass:** the app prints one line, for example `Checks: Data ok, Config ok, Neo4j ok, Models ok, Ollama ok, Model nomic-embed-text ok, Embedding index ok`, and creates any missing subfolders of `data/`:
+7. **All pass:** the app prints one line, for example `Checks: Data ok, Config ok, Neo4j ok, Models ok, Ollama ok, Model gemma4:12b-mlx ok, Model nomic-embed-text ok, Model qwen3:8b ok, Embedding index ok`, and creates any missing subfolders of `data/`:
    - `data/corpus/`
    - `data/cache/parsed/`, `data/cache/chunks/`, `data/cache/metadata/`, `data/cache/extraction/`
    - `data/eval/runs/`
@@ -146,7 +148,7 @@ Each command has its own section below, step by step. Paths are relative to the 
    - Neo4j's built-in vector index `chunk_embedding` (cosine) and full-text index `chunk_text` (BM25, `english` analyzer) cover these nodes. There is no separate vector store such as FAISS or ChromaDB.
 8. **Metadata:** it looks up each paper on OpenAlex and writes `Researcher` and `Institution` nodes with `AUTHORED`, `AFFILIATED_WITH`, and `CITES` edges; responses are cached in `data/cache/metadata/`.
 9. **Extract:**
-   - One LLM call per passage (extractor model: Claude Sonnet 5.5 on Bedrock, structured JSON) lists Methods, Datasets, Problems, and Concepts and the relationships between them: PROPOSES, EVALUATED_ON, COMPARES_WITH, ADDRESSES, EXTENDS, and USES.
+   - One LLM call per passage (extractor model: `gemma4:12b-mlx` in Ollama, structured JSON) lists Methods, Datasets, Problems, and Concepts and the relationships between them: PROPOSES, EVALUATED_ON, COMPARES_WITH, ADDRESSES, EXTENDS, and USES.
    - The app drops entities not found in the text and relationships of the wrong type.
    - Results are cached per passage, with the model that produced them, in `data/cache/extraction/`.
 10. **Resolve** (once over all papers):
@@ -173,8 +175,8 @@ Each command has its own section below, step by step. Paths are relative to the 
      - `vector`: passage search.
      - `hybrid`: both, merged by RRF.
      - `adaptive`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice); either way the answer step gets the best passages and may reply `NOT_SUPPORTED`.
-   - **Rerank:** the reranker (Cohere Rerank 3.5 on Bedrock in the committed config) scores the question against up to 50 candidates and keeps the top 8.
-2. **Answer:** one LLM call (answer model: Claude Sonnet 5.5) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
+   - **Rerank:** the reranker (`BAAI/bge-reranker-v2-m3-int8` through FastEmbed, on the CPU) scores the question against up to 50 candidates and keeps the top 8.
+2. **Answer:** one LLM call (answer model: `gemma4:12b-mlx`) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
 3. **Check:** the app removes citations outside the 8 passages and labels such as `[Graph facts]`, warns about uncited sentences, and maps each [n] to its paper, section, pages, and chunk ID.
 
 ## Chat
@@ -212,7 +214,7 @@ Each command has its own section below, step by step. Paths are relative to the 
 2. For each question in `data/eval/questions.jsonl` and each strategy, the app runs Strategies steps 1 to 3. The chat agent is not evaluated; on standalone questions its `search_papers` runs the `adaptive` strategy.
 3. **Scoring:**
    - It matches each gold quote to `Chunk` IDs and computes R@5 and MRR on the retrieved passages.
-   - An LLM judge (judge model: Claude Opus 5.5) scores correctness, faithfulness, and citation accuracy.
+   - An LLM judge (judge model: `qwen3:8b`, a different model from the answer model) scores correctness, faithfulness, and citation accuracy.
    - It records refusals, latency, and tokens.
 4. It also scores the extracted edges in Neo4j against `data/eval/gold_edges.jsonl`.
 5. It appends each result to `results.jsonl` as soon as it is done, so `--resume` can continue an interrupted run.
@@ -235,7 +237,7 @@ Each command has its own section below, step by step. Paths are relative to the 
 
 2. The client starts `research_agent.py mcp` as a subprocess over stdio (no network port) and lists its tools.
 3. The client's model decides which tools to call and writes the answer itself; the server never answers. Every tool is read-only and returns JSON. The logic lives in `retrieval/corpus.py`; `mcp_server.py` only registers it.
-   - `search_passages(query, k)`: Strategies step 1's passage search (Neo4j vector index + full-text BM25, merged by RRF), then Cohere rerank to `k` (max 20).
+   - `search_passages(query, k)`: Strategies step 1's passage search (Neo4j vector index + full-text BM25, merged by RRF), then the reranker, if one is configured, to `k` (max 20).
    - `search_graph(question, k)`: Strategies step 1's graph search with path templates only, then rerank. If the question names no entity in the graph, it returns nothing with a note; there is no Text2Cypher inside the server.
    - `graph_schema()`: relationship patterns read from Neo4j, plus properties and Cypher rules, for the client to write its own query.
    - `run_cypher(cypher)`: one read-only query written by the client's model. It must be a single statement starting with `MATCH` or `WITH`, write and admin keywords are rejected, `LIMIT 50` is added if missing, and it runs in a read-only Neo4j session with a 5 s timeout.
