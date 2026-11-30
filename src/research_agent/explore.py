@@ -1,4 +1,4 @@
-"""Entity lookup and neighborhood views for the explore command."""
+"""Entity lookup and neighborhood views for the MCP tools and the Explore page."""
 
 from __future__ import annotations
 

@@ -146,7 +146,6 @@ class Resolution:
     # (label, mention id) -> canonical entity
     mapping: dict[tuple[str, str], Canonical]
     stats: dict[str, int] = field(default_factory=dict)
-    merges: list[dict] = field(default_factory=list)
 
 
 def is_family_variant(a: str, b: str) -> bool:
@@ -211,12 +210,10 @@ def resolve(
 
     uf = _UnionFind(list(counts))
     stats = Counter()
-    merges = []
 
     def merge(a, b, how: str) -> None:
         if uf.union(a, b):
             stats[how] += 1
-            merges.append({"label": a[0], "a": _top(names[a]), "b": _top(names[b]), "how": how})
 
     # 1. Rules: identical compact or singular form, and defined abbreviations.
     abbrs = abbreviation_pairs(list(chunk_texts.values()))
@@ -302,7 +299,7 @@ def resolve(
             mapping[k] = canon
     stats["mentions"] = len(counts)
     stats["entities"] = len(groups)
-    return Resolution(mapping, dict(stats), merges)
+    return Resolution(mapping, dict(stats))
 
 
 def _top(names: Counter) -> str:

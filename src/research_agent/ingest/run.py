@@ -256,7 +256,6 @@ def _resolve_and_write(ws, config, manifest, present, resources, report) -> None
             decision_cache=decisions,
         )
         write_json_atomic(decisions_path, {"version": RESOLVE_VERSION, "decisions": decisions})
-        write_json_atomic(ws.data_dir / "cache" / "resolution_merges.json", resolution.merges)
     else:
         resolution = identity(all_extractions)
     report.resolution = resolution.stats
