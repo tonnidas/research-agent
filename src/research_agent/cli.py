@@ -25,6 +25,7 @@ from .checks import check_config, check_data, run_checks
 from .config import ConfigError, load_config
 from .db import GraphStore, StoreError
 from .eval.dataset import DatasetError
+from .eval.report import extraction_line, summary_lines
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .ingest.run import STAGES, BuildError, paper_statuses, section_kind_counts
 from .ingest.run import ingest as run_ingest
@@ -253,55 +254,10 @@ def eval_cmd(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=1) from e
 
-    table = Table(show_header=True, header_style="bold")
-    for col in (
-        "Strategy",
-        "Recall@5",
-        "MRR",
-        "Correct",
-        "Faithful",
-        "Cite acc.",
-        "Refusal ok",
-        "False refusal",
-        "p50 s",
-    ):
-        table.add_column(col)
-    for strategy, v in run.summary.items():
-        o = v["overall"]
-        keys = (
-            "recall_at_5",
-            "mrr",
-            "correctness",
-            "faithfulness",
-            "citation_accuracy",
-            "correct_refusal",
-            "false_refusal",
-            "p50_seconds",
-        )
-        table.add_row(strategy, *("-" if o[k] is None else f"{o[k]:.2f}" for k in keys))
     if run.records:
-        console.print(table)
+        console.print("\n".join(summary_lines(run.summary)), markup=False, highlight=False)
     if run.extraction:
-        xt = Table(show_header=True, header_style="bold", title="Extraction")
-        for col in ("Type", "Gold", "Extracted", "Precision", "Recall", "F1"):
-            xt.add_column(col)
-        rows = list(run.extraction["by_type"].items()) + [("all", run.extraction["overall"])]
-        for name, v in rows:
-            xt.add_row(
-                name,
-                str(v["gold"]),
-                str(v["extracted"]),
-                *("-" if v[k] is None else f"{v[k]:.2f}" for k in ("precision", "recall", "f1")),
-            )
-        console.print(xt)
-        d = run.extraction.get("duplicates")
-        if d:
-            state = "on" if run.extraction.get("resolution_enabled") else "off"
-            rate = "-" if d["rate"] is None else f"{d['rate']:.2f}"
-            console.print(
-                f"Entity resolution {state}: {d['split']} of {d['present']} gold entities "
-                f"split across nodes (duplicate rate {rate})"
-            )
+        console.print(extraction_line(run.extraction), highlight=False)
     for w in run.warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(w)}", highlight=False)
     console.print(f"Report: {run.run_dir / 'report.md'}")

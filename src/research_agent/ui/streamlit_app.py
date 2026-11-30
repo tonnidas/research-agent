@@ -166,33 +166,8 @@ def evaluation_page(api: ApiClient) -> None:
         f"{r['id']} ({', '.join(r['strategies'])}, {r['questions']} q)": r["id"] for r in runs
     }
     run = api.eval_run(labels[st.selectbox("Run", list(labels))])
-    metrics = [
-        "recall_at_5",
-        "mrr",
-        "correctness",
-        "faithfulness",
-        "citation_accuracy",
-        "correct_refusal",
-        "false_refusal",
-        "p50_seconds",
-        "tokens_per_question",
-    ]
-
-    def row(name, m):
-        return {"": name, **{k: m.get(k) for k in metrics}}
-
-    st.subheader("By strategy")
-    st.dataframe([row(s, v["overall"]) for s, v in run["summary"].items()])
-    st.subheader("By question type")
-    for s, v in run["summary"].items():
-        st.caption(s)
-        st.dataframe([row(t, m) for t, m in v.get("by_type", {}).items()])
-    if run["warnings"]:
-        st.subheader("Warnings")
-        for w in run["warnings"]:
-            st.caption(w)
-    with st.expander("Report"):
-        st.markdown(run["report_md"])
+    # The report has the per-strategy and per-type tables, warnings, and failures.
+    st.markdown(run["report_md"])
     with st.expander("Run settings"):
         st.code(json.dumps(run["meta"], indent=2), language="json")
 

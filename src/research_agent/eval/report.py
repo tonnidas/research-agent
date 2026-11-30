@@ -38,6 +38,20 @@ def _metric_rows(label_rows: list[tuple[str, dict]]) -> list[list[str]]:
     ]
 
 
+def summary_lines(summary: dict) -> list[str]:
+    """The Results by Strategy table; the eval command prints it too."""
+    header = ["Strategy", "Questions"] + [label for _, label in METRIC_COLUMNS]
+    return _table(header, _metric_rows([(s, v["overall"]) for s, v in summary.items()]))
+
+
+def extraction_line(extraction: dict) -> str:
+    o = extraction["overall"]
+    return (
+        f"Extraction: precision {_fmt(o['precision'])}, recall {_fmt(o['recall'])}, "
+        f"F1 {_fmt(o['f1'])}"
+    )
+
+
 def _failures(records: list[dict]) -> list[dict]:
     def badness(r: dict) -> tuple:
         if not r["answerable"]:
@@ -132,8 +146,7 @@ def render_report(
         f"- **Retrieval:** top_k {meta['top_k']}; Recall@5 and MRR use the retrieved ranking",
     ]
     if records:
-        lines += ["", "## Results by Strategy", ""]
-        lines += _table(header, _metric_rows([(s, v["overall"]) for s, v in summary.items()]))
+        lines += ["", "## Results by Strategy", ""] + summary_lines(summary)
         for strategy, v in summary.items():
             lines += ["", f"## Results by Question Type: {strategy}", ""]
             lines += _table(["Type"] + header[1:], _metric_rows(list(v["by_type"].items())))
