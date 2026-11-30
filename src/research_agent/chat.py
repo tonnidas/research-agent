@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .answer import REFUSED_REPLY, AnswerResult
+from .workspace import write_json_atomic
 
 
 def reply_text(answer: AnswerResult) -> str:
@@ -20,30 +19,16 @@ def reply_text(answer: AnswerResult) -> str:
 class ChatHistory:
     """Every turn: {"at", "message", "answer"}, where answer is AnswerResult.to_dict().
 
-    A lock file serializes writers, since the CLI and the API may run at the same time."""
+    Only the API writes it, one turn at a time (its agent lock); writes replace the file
+    atomically, so a concurrent read sees the old or the new history, never half."""
 
     def __init__(self, path: Path):
         self.path = path
-        self.lock_path = path.with_name(f".{path.name}.lock")
 
-    @contextmanager
-    def _locked(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.lock_path.open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-
-    def _read(self) -> list[dict]:
+    def turns(self) -> list[dict]:
         if not self.path.exists():
             return []
         return json.loads(self.path.read_text()).get("turns", [])
-
-    def turns(self) -> list[dict]:
-        with self._locked():
-            return self._read()
 
     def pairs(self) -> list[tuple[str, str]]:
         """(message, reply) for each turn, for the agent's context."""
@@ -57,21 +42,17 @@ class ChatHistory:
             "message": message,
             "answer": answer.to_dict(),
         }
-        with self._locked():
-            turns = [*self._read(), turn]
-            tmp = self.path.with_name(f".{self.path.name}.tmp")
-            tmp.write_text(json.dumps({"turns": turns}, ensure_ascii=False, indent=2))
-            os.replace(tmp, self.path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomic(self.path, {"turns": [*self.turns(), turn]})
         return turn
 
     def archive(self) -> Path | None:
         """Move the history to data/chat_archive_<UTC time>.json; None if it is empty."""
-        with self._locked():
-            if not self._read():
-                return None
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            target, n = self.path.with_name(f"chat_archive_{stamp}.json"), 1
-            while target.exists():  # two archives in the same second
-                target, n = self.path.with_name(f"chat_archive_{stamp}-{n}.json"), n + 1
-            os.replace(self.path, target)
-            return target
+        if not self.turns():
+            return None
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        target, n = self.path.with_name(f"chat_archive_{stamp}.json"), 1
+        while target.exists():  # two archives in the same second
+            target, n = self.path.with_name(f"chat_archive_{stamp}-{n}.json"), n + 1
+        os.replace(self.path, target)
+        return target
