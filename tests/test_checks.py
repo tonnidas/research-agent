@@ -119,7 +119,7 @@ def test_embedding_index_states(fake_store):
     fake_store.meta = EmbeddingMeta("ollama/other", 1024)
     result = check_embedding_index(config, lambda c: fake_store)
     assert result.status == "fail"
-    assert "init --stage embed" in result.fix
+    assert "ingest --rebuild" in result.fix
 
 
 def test_embedding_index_without_neo4j():

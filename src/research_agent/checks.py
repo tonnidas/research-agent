@@ -182,13 +182,13 @@ def check_embedding_index(
     except StoreError as e:
         return CheckResult(name, "skip", f"Neo4j unavailable ({e})")
     if meta is None:
-        return CheckResult(name, "skip", "not built yet; run init")
+        return CheckResult(name, "skip", "not built yet; run ingest")
     configured = model_id(config.models.embeddings)
     if meta.model != configured:
         return _fail(
             name,
             f"built with {meta.model}, config uses {configured}",
-            "Re-embed every paper with the configured model: init --stage embed",
+            "Re-embed every paper with the configured model: ingest --rebuild",
         )
     return _ok(name, f"{meta.model}, {meta.dimension} dims")
 

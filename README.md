@@ -82,14 +82,13 @@ There is no separate check command. Every command except `status` first checks t
 Put PDFs in `data/corpus/`, then:
 
 ```bash
-python research_agent.py init                  # build the graph and index
+python research_agent.py ingest                # build the graph and index
 python research_agent.py serve                 # API and web UI: http://127.0.0.1:8501
 ```
 
 | Command | What it does |
 |---|---|
-| `init` | Run or resume the ingest of `data/corpus/`. |
-| `sync` | Apply added, changed, or removed PDFs. |
+| `ingest` | Build new and changed PDFs in `data/corpus/` and remove deleted ones; `--rebuild` rebuilds every paper. |
 | `status` | Per-paper build status and counts. |
 | `eval` | Run the benchmark in `data/eval/` and write a report. |
 | `serve` | Local API (`127.0.0.1:8000`) and the Streamlit app (`127.0.0.1:8501`). |
@@ -159,9 +158,9 @@ What happens, step by step, for each command. Paths are relative to the repo roo
    - **Models per role** (`models:`), each with `provider` (a LangChain provider name for `init_chat_model`, or for `init_embeddings` in the `embeddings` role), `model`, and `params` (passed as-is to the provider's model class, for example `region_name` and `max_tokens` for Bedrock, or `num_predict` and `reasoning` for Ollama):
      - `answer`: writes the cited answer.
      - `agent`: the chat agent (tool calls, and the standalone question for `search_papers`), plus `agent_pipeline`'s classify and evidence-check calls and Text2Cypher.
-     - `extractor`: extracts entities and relationships during init, and confirms entity merges.
+     - `extractor`: extracts entities and relationships during ingest, and confirms entity merges.
      - `judge`: scores answers in eval; best a different model from `answer`.
-     - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `init --stage embed`.
+     - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
    - **Retrieval:** `top_k` (passages sent to the answer model), `keyword` (BM25 on or off), `reranker` (a Bedrock rerank model with its `region`, or remove it), and `candidates` (passages gathered before reranking).
    - **Build:** `chunking` (passage size and overlap), `extraction` (on or off, and which section kinds), `resolution` (on or off, similarity threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
    - **Neo4j:** `uri`, `user`, `database`, and `password_env` (the `.env` variable that holds the password).
@@ -174,14 +173,14 @@ What happens, step by step, for each command. Paths are relative to the repo roo
 
 ### Preflight
 
-Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), before any other work.
+Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before any other work.
 
 1. **Data:** `data/` must exist. If not, the check fails with "Create it and add PDFs: `mkdir -p data/corpus`".
 2. **Config:** `config.yaml` must exist in the repo root; the check lists the providers it uses. A missing file fails with "Restore it with `git checkout config.yaml`". Invalid YAML or settings stop the command with a config error before the checks.
 3. **Neo4j:** `NEO4J_PASSWORD` must be set (from `.env`), the login must work, and the version must be 5.11 or later (native vector indexes).
 4. **Models:** every role's model client is built, without a model call. An unknown provider, a missing provider package, or a missing API key fails here. An expired AWS token shows up only on the first Bedrock call.
 5. **Ollama:** only if a role uses Ollama. The server must be reachable (`params.base_url`, default `http://127.0.0.1:11434`) and every Ollama model in the config pulled.
-6. **Embedding index:** the Neo4j vector index must have been built with the configured embedding model and dimension (skipped before the first build). `init --stage embed` and `init --rebuild` ignore a mismatch, since they re-embed.
+6. **Embedding index:** the Neo4j vector index must have been built with the configured embedding model and dimension (skipped before the first build). `ingest --rebuild` ignores a mismatch, since it re-embeds.
 7. **All pass:** the app prints one line, for example `Checks: Data ok, Config ok, Neo4j ok, Models ok, Ollama ok, Model nomic-embed-text ok, Embedding index ok`, and creates any missing subfolders of `data/`:
    - `data/corpus/`
    - `data/cache/parsed/`, `data/cache/chunks/`, `data/cache/metadata/`, `data/cache/extraction/`
@@ -192,33 +191,27 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
 
 `mcp` prints the checks to stderr, because stdout carries the MCP protocol. `GET /health` in the API runs the same service checks.
 
-### Init
+### Ingest
 
-1. The user puts PDFs in `data/corpus/` and runs `init`.
+1. The user adds, replaces, or deletes PDFs in `data/corpus/` and runs `ingest`.
 2. The app loads `config.yaml` and `.env` and runs the preflight checks (see Preflight). It does not create `config.yaml` or `data/`.
-3. For each PDF, it compares fingerprints in `data/manifest.json` and skips stages that are already done.
-4. **Parse:** PyMuPDF reads the text and splits it into sections (abstract, method, experiments, and so on) into `data/cache/parsed/`.
-5. **Chunk:** it cuts sections into passages of about 400 tokens with 50 tokens of overlap, inside section boundaries, into `data/cache/chunks/`.
-6. **Embed:**
+3. For each deleted file, the app removes the paper from Neo4j: its `Paper` node, its `Chunk` nodes and their index entries, its share of `source_chunk_ids` on edges, and any entities, researchers, and institutions left orphaned. It also deletes the paper's cache files and manifest entry.
+4. For each remaining PDF, it compares fingerprints in `data/manifest.json` and skips stages that are already done, so only new or changed files (by content hash) are rebuilt. With `--rebuild`, it first deletes the manifest and the parse and chunk caches, so every paper is rebuilt; the metadata and extraction caches are kept, so no OpenAlex or LLM calls repeat.
+5. **Parse:** PyMuPDF reads the text and splits it into sections (abstract, method, experiments, and so on) into `data/cache/parsed/`.
+6. **Chunk:** it cuts sections into passages of about 400 tokens with 50 tokens of overlap, inside section boundaries, into `data/cache/chunks/`.
+7. **Embed:**
    - `nomic-embed-text`, running locally in Ollama, turns each passage into a 768-dimension vector.
    - The app writes each passage to Neo4j as a `Chunk` node (text, section, pages, vector), linked to its `Paper` node and to the next chunk.
    - Neo4j's built-in vector index `chunk_embedding` (cosine) and full-text index `chunk_text` (BM25, `english` analyzer) cover these nodes. There is no separate vector store such as FAISS or ChromaDB.
-7. **Metadata:** it looks up each paper on OpenAlex and writes `Researcher` and `Institution` nodes with `AUTHORED`, `AFFILIATED_WITH`, and `CITES` edges; responses are cached in `data/cache/metadata/`.
-8. **Extract:**
+8. **Metadata:** it looks up each paper on OpenAlex and writes `Researcher` and `Institution` nodes with `AUTHORED`, `AFFILIATED_WITH`, and `CITES` edges; responses are cached in `data/cache/metadata/`.
+9. **Extract:**
    - One LLM call per passage (extractor model: Claude Sonnet 5.5 on Bedrock, structured JSON) lists Methods, Datasets, Problems, and Concepts and the relationships between them: PROPOSES, EVALUATED_ON, COMPARES_WITH, ADDRESSES, EXTENDS, and USES.
    - The app drops entities not found in the text and relationships of the wrong type.
    - Results are cached per passage, with the model that produced them, in `data/cache/extraction/`.
-9. **Resolve** (once over all papers):
+10. **Resolve** (once over all papers):
    - It merges duplicate names: rules first (variants, abbreviations), then embedding similarity confirmed by an LLM call. Decisions are cached in `data/cache/resolution.json`.
    - It writes entity nodes and relationship edges to Neo4j. Each edge stores `source_chunk_ids`, the passages that state it.
-10. It prints a table of stages run or skipped, plus the graph counts.
-
-### Sync
-
-1. The user adds, replaces, or deletes PDFs in `data/corpus/` and runs `sync`.
-2. For each deleted file, the app removes the paper from Neo4j: its `Paper` node, its `Chunk` nodes and their index entries, its share of `source_chunk_ids` on edges, and any entities, researchers, and institutions left orphaned. It also deletes the paper's cache files and manifest entry.
-3. It runs the same steps as Init, rebuilding only new or changed files (by content hash).
-4. It prints the same report, plus the list of removed files.
+11. It prints a table of stages run or skipped, the graph counts, and the list of removed files.
 
 ### Strategies (eval)
 
@@ -280,7 +273,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
 ### Serve
 
 1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host or Origin is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Both log to the terminal, tagged `[api]` and `[ui]`. Ctrl-C stops both.
-2. **Library page:** upload PDFs (`POST /documents` writes to `data/corpus/`), click Sync (`POST /sync` runs the Sync steps as a background job), and click Refresh (`GET /jobs/{id}`) until it is done.
+2. **Library page:** upload PDFs (`POST /documents` writes to `data/corpus/`), click Ingest corpus (`POST /ingest` runs the Ingest steps as a background job), and click Refresh (`GET /jobs/{id}`) until it is done.
 3. **Chat page:** the page loads the saved chat history (`GET /chat`) with tool calls, citations, and traces, and no model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4 with the MCP server in the same process and saves the turn. **Archive chat history** (`POST /chat/archive`) moves the history to `data/chat_archive_<time>.json`.
 4. **Explore page:** type an entity (`/entities/search`, then the neighborhood endpoint), see the graph, and read an edge's evidence (`/chunks/{id}`).
 5. **Evaluation page:** pick a run (`/eval/runs`) and see its tables and report.

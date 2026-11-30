@@ -5,8 +5,8 @@ from conftest import FakeEmbedder, FakeExtractor, FakeStore, make_pdf, paper_pag
 
 from research_agent.config import Config, ModelRef
 from research_agent.db import EmbeddingMeta
-from research_agent.ingest.run import BuildError, build, paper_statuses
-from research_agent.workspace import Manifest, Workspace
+from research_agent.ingest.run import BuildError, build, ingest, paper_statuses
+from research_agent.workspace import Manifest, Workspace, cache_name
 
 ALL = {"parse": 2, "chunk": 2, "embed": 2, "metadata": 2, "extract": 2}
 NONE = {"parse": 0, "chunk": 0, "embed": 0, "metadata": 0, "extract": 0}
@@ -62,18 +62,6 @@ def test_chunk_config_change_reruns_chunk_and_embed(ws, run):
     assert run(ws, config).ran == {"parse": 0, "chunk": 2, "embed": 2, "metadata": 0, "extract": 2}
 
 
-def test_forced_stage_reruns_downstream(ws, run):
-    run(ws)
-    assert run(ws, stage="parse").ran == ALL
-    assert run(ws, stage="embed").ran == {
-        "parse": 0,
-        "chunk": 0,
-        "embed": 2,
-        "metadata": 2,
-        "extract": 2,
-    }
-
-
 def test_lost_neo4j_data_is_re_embedded(ws, run, fake_store):
     run(ws)
     fake_store.chunks.pop("2006.04131")
@@ -96,16 +84,13 @@ def test_embedding_model_change_is_refused(ws, run):
     other = FakeEmbedder("fake/other", dim=8)
     with pytest.raises(BuildError, match="cannot be mixed"):
         run(ws, embedder=other)
-    # Partial re-embeds would mix models, so --limit also refuses.
-    with pytest.raises(BuildError):
-        run(ws, embedder=other, stage="embed", limit=1)
 
 
 def test_embedding_model_change_with_full_reembed(ws, run, fake_store):
     run(ws)
     other = FakeEmbedder("fake/other", dim=8)
-    report = run(ws, embedder=other, stage="embed")
-    assert report.ran == {"parse": 0, "chunk": 0, "embed": 2, "metadata": 2, "extract": 2}
+    report = run(ws, embedder=other, rebuild=True)
+    assert report.ran == ALL
     assert fake_store.dropped == 1
     assert fake_store.meta == EmbeddingMeta("fake/other", 8)
 
@@ -139,8 +124,8 @@ def test_bad_pdf_is_recorded_and_others_continue(ws, run):
     assert states["corpus/broken.pdf"] == "failed"
 
 
-def test_limit_and_rebuild(ws, run):
-    assert run(ws, limit=1).ran == {"parse": 1, "chunk": 1, "embed": 1, "metadata": 1, "extract": 1}
+def test_rebuild_reruns_every_stage(ws, run):
+    run(ws)
     assert run(ws, rebuild=True).ran == ALL
 
 
@@ -178,11 +163,6 @@ def test_interrupted_build_resumes(ws, run, monkeypatch):
     assert run(ws).ran == {"parse": 0, "chunk": 1, "embed": 1, "metadata": 1, "extract": 1}
 
 
-def test_unknown_stage(ws, run):
-    with pytest.raises(ValueError):
-        run(ws, stage="index")
-
-
 def test_fake_store_is_fresh_per_test():
     assert FakeStore().meta is None
 
@@ -198,9 +178,9 @@ def test_metadata_cached_and_rewritten_without_refetch(ws, run, fake_store, fake
     assert run(ws).ran["metadata"] == 1
     assert len(fake_openalex.lookups) == 2
 
-    # Forcing the stage fetches again.
-    run(ws, stage="metadata")
-    assert len(fake_openalex.lookups) == 4
+    # Rebuild keeps the metadata cache, so nothing is fetched again.
+    run(ws, rebuild=True)
+    assert len(fake_openalex.lookups) == 2
 
 
 def test_metadata_not_found_is_recorded(ws, fake_store, fake_embedder):
@@ -272,14 +252,12 @@ def test_extraction_writes_grounded_items_with_provenance(ws, run, fake_store, f
     assert stats["dropped"]["entity_not_in_text"] > 0
 
 
-def test_extraction_cache_reused_unless_stage_forced(ws, run, fake_extractor):
+def test_extraction_cache_reused_on_rebuild(ws, run, fake_extractor):
     run(ws)
     calls = fake_extractor.calls
     assert calls > 0
-    run(ws, stage="embed")  # downstream extract is rewritten from the cache
+    run(ws, rebuild=True)
     assert fake_extractor.calls == calls
-    run(ws, stage="extract")  # the named stage calls the LLM again
-    assert fake_extractor.calls == 2 * calls
 
 
 def test_model_change_keeps_existing_extraction(ws, run, fake_store, fake_extractor):
@@ -326,7 +304,6 @@ def test_resolution_merges_variants_and_rewrites_only_changed_papers(ws, run, fa
     assert report.papers_written == 2
     again = run(ws)
     assert again.papers_written == 0  # nothing changed
-    assert run(ws, stage="resolve").papers_written == 2
 
 
 def test_resolution_disabled_keeps_every_name(ws, run):
@@ -336,12 +313,9 @@ def test_resolution_disabled_keeps_every_name(ws, run):
     assert report.resolution["mentions"] == report.resolution["entities"]
 
 
-def test_sync_removes_deleted_files_and_builds_new_ones(
+def test_ingest_removes_deleted_files_and_builds_new_ones(
     ws, fake_store, fake_embedder, fake_openalex, fake_extractor
 ):
-    from research_agent.ingest.run import sync
-    from research_agent.workspace import cache_name
-
     factories = dict(
         store_factory=lambda c: fake_store,
         embedder_factory=lambda c: fake_embedder,
@@ -353,7 +327,7 @@ def test_sync_removes_deleted_files_and_builds_new_ones(
 
     (ws.corpus_dir / "2010.13902.pdf").unlink()
     make_pdf(ws.corpus_dir / "2101.00003.pdf", paper_pages())
-    report = sync(ws, Config(), **factories)
+    report = ingest(ws, Config(), **factories)
 
     assert report.removed == ["corpus/2010.13902.pdf"]
     assert fake_store.deleted == ["2010.13902"]
@@ -364,5 +338,5 @@ def test_sync_removes_deleted_files_and_builds_new_ones(
     for folder in (ws.parsed_dir, ws.chunks_dir, ws.extraction_dir):
         assert not (folder / cache_name("2010.13902")).exists()
 
-    again = sync(ws, Config(), **factories)
+    again = ingest(ws, Config(), **factories)
     assert again.removed == [] and again.ran == NONE

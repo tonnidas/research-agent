@@ -30,7 +30,7 @@ from ..checks import run_checks
 from ..config import Config
 from ..db import GraphStore, StoreError
 from ..ingest.run import BuildError, paper_statuses
-from ..ingest.run import sync as run_sync
+from ..ingest.run import ingest as run_ingest
 from ..models import ModelError, chat_model, embedder, model_id
 from ..retrieval.search import Search
 from ..workspace import Workspace
@@ -102,7 +102,7 @@ class Services:
     # The shared chat history; None means data/chat.json.
     history: ChatHistory | None = None
     checks: Callable[[Config], list] = run_checks
-    sync: Callable[..., object] = run_sync
+    ingest: Callable[..., object] = run_ingest
     jobs: Jobs = field(default_factory=Jobs)
     # The agent runs on its own event loop, one turn at a time.
     agent_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -186,13 +186,13 @@ def create_app(services: Services) -> FastAPI:
         os.replace(tmp, target)
         return DocumentOut(file=s.ws.rel(target), bytes=len(data), replaced=existed)
 
-    @app.post("/sync", response_model=JobOut, status_code=202)
-    def sync() -> JobOut:
+    @app.post("/ingest", response_model=JobOut, status_code=202)
+    def ingest() -> JobOut:
         def run(on_file):
-            return s.sync(s.ws, s.config, on_file=on_file)
+            return s.ingest(s.ws, s.config, on_file=on_file)
 
         try:
-            return s.jobs.start_sync(run)
+            return s.jobs.start_ingest(run)
         except JobBusy as e:
             raise HTTPException(409, str(e)) from e
 

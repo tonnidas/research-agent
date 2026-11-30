@@ -1,4 +1,4 @@
-"""Background sync jobs. One sync runs at a time: two builds would race on the manifest."""
+"""Background ingest jobs. One runs at a time: two builds would race on the manifest."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ def _now() -> str:
 
 
 class JobBusy(Exception):
-    """A sync is already queued or running."""
+    """An ingest is already queued or running."""
 
 
 class Jobs:
@@ -29,12 +29,12 @@ class Jobs:
             job = self._jobs.get(job_id)
             return job.model_copy() if job else None
 
-    def start_sync(self, run: Callable[[Callable[[str], None]], object]) -> JobOut:
+    def start_ingest(self, run: Callable[[Callable[[str], None]], object]) -> JobOut:
         """Start run(on_file) in a thread; it returns a BuildReport."""
         with self._lock:
             if any(j.state in ("queued", "running") for j in self._jobs.values()):
-                raise JobBusy("a sync is already running")
-            job = JobOut(id=uuid.uuid4().hex[:12], kind="sync", state="queued", created_at=_now())
+                raise JobBusy("an ingest is already running")
+            job = JobOut(id=uuid.uuid4().hex[:12], kind="ingest", state="queued", created_at=_now())
             self._jobs[job.id] = job
 
         def on_file(key: str) -> None:
@@ -60,5 +60,5 @@ class Jobs:
                 job.files_done = report.files
                 job.finished_at = _now()
 
-        threading.Thread(target=work, name=f"sync-{job.id}", daemon=True).start()
+        threading.Thread(target=work, name=f"ingest-{job.id}", daemon=True).start()
         return job.model_copy()

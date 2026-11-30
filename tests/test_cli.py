@@ -31,7 +31,7 @@ def ready(tmp_path):
 
 def test_missing_data_dir_fails_the_checks(tmp_path):
     (tmp_path / "config.yaml").write_text("")
-    result = runner.invoke(app, ["init"])
+    result = runner.invoke(app, ["ingest"])
     assert result.exit_code == 1
     assert "data/ not found" in result.output
     assert "mkdir -p data/corpus" in result.output
@@ -40,16 +40,16 @@ def test_missing_data_dir_fails_the_checks(tmp_path):
 
 def test_missing_config_fails_the_checks(tmp_path):
     (tmp_path / "data").mkdir()
-    result = runner.invoke(app, ["sync"])
+    result = runner.invoke(app, ["ingest"])
     assert result.exit_code == 1
     assert "config.yaml not found" in result.output
     assert "git checkout config.yaml" in result.output
 
 
-def test_init_creates_subfolders_only(ready):
-    result = runner.invoke(app, ["init"])
+def test_ingest_on_an_empty_corpus_creates_subfolders_only(ready):
+    result = runner.invoke(app, ["ingest"])
     assert result.exit_code == 0, result.output
-    assert "No PDFs" in result.output
+    assert "0 file(s) in data/corpus/" in result.output
     for sub in ("corpus", "cache/parsed", "cache/chunks", "eval/runs"):
         assert (ready / "data" / sub).is_dir()
     assert (ready / "config.yaml").read_text() == "chunking: {target_tokens: 300}\n"
@@ -58,19 +58,19 @@ def test_init_creates_subfolders_only(ready):
 def test_commands_stop_when_a_check_fails(ready, monkeypatch):
     failing = [CheckResult("Neo4j", "fail", "cannot reach", "Start Neo4j: docker compose up -d")]
     monkeypatch.setattr(cli, "run_checks", lambda config: failing)
-    result = runner.invoke(app, ["sync"])
+    result = runner.invoke(app, ["ingest"])
     assert result.exit_code == 1
     assert "How to fix" in result.output and "docker compose up -d" in result.output
 
 
-def test_init_stage_embed_allows_an_index_mismatch(ready, monkeypatch):
-    mismatch = [CheckResult("Embedding index", "fail", "other model", "init --stage embed")]
+def test_ingest_rebuild_allows_an_index_mismatch(ready, monkeypatch):
+    mismatch = [CheckResult("Embedding index", "fail", "other model", "ingest --rebuild")]
     monkeypatch.setattr(cli, "run_checks", lambda config: mismatch)
-    assert runner.invoke(app, ["init"]).exit_code == 1
-    assert runner.invoke(app, ["init", "--stage", "embed"]).exit_code == 0
+    assert runner.invoke(app, ["ingest"]).exit_code == 1
+    assert runner.invoke(app, ["ingest", "--rebuild"]).exit_code == 0
 
 
-def test_init_builds_and_status_reports(ready, monkeypatch, sample_pdf):
+def test_ingest_builds_and_status_reports(ready, monkeypatch, sample_pdf):
     import research_agent.ingest.run as run_module
 
     store = FakeStore()
@@ -80,7 +80,7 @@ def test_init_builds_and_status_reports(ready, monkeypatch, sample_pdf):
     monkeypatch.setattr(run_module, "chat_model", lambda c, role: FakeExtractor())
     (ready / "data" / "corpus").mkdir()
     sample_pdf.rename(ready / "data" / "corpus" / sample_pdf.name)
-    result = runner.invoke(app, ["init"])
+    result = runner.invoke(app, ["ingest"])
     assert result.exit_code == 0, result.output
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 0, result.output

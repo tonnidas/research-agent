@@ -1,1 +1,1 @@
-"""Ingest: build the graph and indexes from the PDFs (the stages init and sync run)."""
+"""Ingest: build the graph and indexes from the PDFs (the stages the ingest command runs)."""

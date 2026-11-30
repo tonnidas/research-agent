@@ -55,8 +55,8 @@ class ApiClient:
         files = {"file": (name, data, "application/pdf")}
         return self._call("POST", "/documents", params={"replace": replace}, files=files)
 
-    def sync(self) -> dict:
-        return self._call("POST", "/sync")
+    def ingest(self) -> dict:
+        return self._call("POST", "/ingest")
 
     def job(self, job_id: str) -> dict:
         return self._call("GET", f"/jobs/{job_id}")

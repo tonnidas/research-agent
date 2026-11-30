@@ -26,8 +26,6 @@ from .parse import PARSER_VERSION, ParsedPaper, parse_pdf
 from .resolve import RESOLVE_VERSION, apply, identity, resolve
 
 STAGES = ("parse", "chunk", "embed", "metadata", "extract")
-# Stages that run once over the whole corpus, after the per-paper stages.
-CORPUS_STAGES = ("resolve",)
 # Bump when the stored chunk properties or embedding input change.
 EMBED_VERSION = 1
 
@@ -46,7 +44,7 @@ class BuildReport:
     graph: dict[str, int] = field(default_factory=dict)
     resolution: dict[str, int] | None = None
     papers_written: int = 0
-    # Files deleted from corpus/ whose papers sync removed from the graph.
+    # Files deleted from corpus/ whose papers ingest removed from the graph.
     removed: list[str] = field(default_factory=list)
 
 
@@ -110,7 +108,7 @@ class _EmbedResources:
                         f"the index was built with {existing.model} ({existing.dimension} dims) "
                         f"but config uses {current.model} ({current.dimension} dims). "
                         "Vectors from different models cannot be mixed; "
-                        "run init --stage embed to re-embed every paper."
+                        "run ingest --rebuild to re-embed every paper."
                     )
                 self.store.drop_embeddings()
             self.store.ensure_schema(current)
@@ -142,38 +140,30 @@ def build(
     config: Config,
     *,
     rebuild: bool = False,
-    stage: str | None = None,
-    limit: int | None = None,
     on_file: Callable[[str], None] | None = None,
     store_factory: Callable[[Config], GraphStore] | None = None,
     embedder_factory: Callable[[Config], Embedder] | None = None,
     metadata_client_factory: Callable[[Config], OpenAlexClient] | None = None,
     extractor_factory: Callable[[Config], object] | None = None,
 ) -> BuildReport:
-    if stage is not None and stage not in STAGES + CORPUS_STAGES:
-        choices = ", ".join(STAGES + CORPUS_STAGES)
-        raise ValueError(f"unknown stage '{stage}'; choose from: {choices}")
+    """Build every paper in data/corpus/, skipping stages whose inputs have not changed.
+
+    rebuild deletes the manifest and the parse and chunk caches first, so every paper is
+    rebuilt. The metadata and extraction caches are kept, so no OpenAlex or LLM calls
+    repeat."""
     if rebuild:
         ws.clear_build_cache()
     ws.ensure_subdirs()
-    # Forcing a stage also reruns every stage after it.
-    forced = set(STAGES[STAGES.index(stage) :]) if stage in STAGES else set()
-    # Only the stage named in --stage bypasses its cache (OpenAlex responses, LLM
-    # extractions); stages after it are rewritten from their caches.
-    refresh = stage
-
     manifest = Manifest.load(ws.manifest_path)
     files = ws.corpus_files()
-    if limit is not None:
-        files = files[:limit]
     report = BuildReport(files=len(files))
-    present = {ws.rel(p) for p in ws.corpus_files()}
+    present = {ws.rel(p) for p in files}
     # Re-embedding with a new model is allowed only when every paper is re-embedded.
     resources = _EmbedResources(
         config,
         store_factory or GraphStore.connect,
         embedder_factory or embedder,
-        reset_allowed="embed" in forced and limit is None,
+        reset_allowed=rebuild,
         extractor_factory=extractor_factory or (lambda c: chat_model(c, "extractor")),
     )
     openalex = None
@@ -187,8 +177,6 @@ def build(
                 config,
                 manifest,
                 path,
-                forced,
-                refresh,
                 present,
                 resources,
                 openalex,
@@ -197,7 +185,7 @@ def build(
             )
         if resources.store is not None:
             if config.extraction.enabled:
-                _resolve_and_write(ws, config, manifest, present, resources, refresh, report)
+                _resolve_and_write(ws, config, manifest, present, resources, report)
             if openalex is not None:
                 edges = find_citations(_citation_inputs(ws, manifest, present))
                 resources.store.set_citations(sorted(edges))
@@ -231,7 +219,7 @@ def _citation_inputs(ws: Workspace, manifest: Manifest, present: set[str]) -> di
     return papers
 
 
-def _resolve_and_write(ws, config, manifest, present, resources, refresh, report) -> None:
+def _resolve_and_write(ws, config, manifest, present, resources, report) -> None:
     """Resolve entities across the corpus, then write each paper whose graph is stale."""
     papers: dict[str, list[ChunkExtraction]] = {}
     extracted_by: dict[str, dict[str, str]] = {}
@@ -257,7 +245,7 @@ def _resolve_and_write(ws, config, manifest, present, resources, refresh, report
         decisions_path = ws.data_dir / "cache" / "resolution.json"
         stored = json.loads(decisions_path.read_text()) if decisions_path.exists() else {}
         same_setup = stored.get("version") == RESOLVE_VERSION
-        decisions = stored.get("decisions", {}) if same_setup and refresh != "resolve" else {}
+        decisions = stored.get("decisions", {}) if same_setup else {}
         _, emb = resources.open()
         resolution = resolve(
             all_extractions,
@@ -287,7 +275,7 @@ def _resolve_and_write(ws, config, manifest, present, resources, refresh, report
             "extracted_by": extracted_by[pid],
         }
         fingerprint = _hash(json.dumps(payload, sort_keys=True))
-        if refresh == "resolve" or store.paper_extract_fp(pid) != fingerprint:
+        if store.paper_extract_fp(pid) != fingerprint:
             store.write_extraction(
                 pid,
                 payload["extractions"],
@@ -299,7 +287,7 @@ def _resolve_and_write(ws, config, manifest, present, resources, refresh, report
 
 
 def _extract_paper(
-    ws, config, entry, chunks_path, extraction_path, resources, *, use_cache, on_chunk
+    ws, config, entry, chunks_path, extraction_path, resources, *, on_chunk
 ) -> list[ChunkExtraction]:
     """Extract every selected chunk, reusing cached results chunk by chunk.
 
@@ -318,7 +306,7 @@ def _extract_paper(
         # The model is recorded, not keyed: switching models keeps existing results.
         cache_key = _hash(f"{EXTRACT_VERSION}|{title}|{chunk['text']}")
         hit = cache.get(chunk["id"])
-        if use_cache and hit and hit["key"] == cache_key:
+        if hit and hit["key"] == cache_key:
             results.append(ChunkExtraction.from_dict(hit["result"]))
             continue
         on_chunk(i, len(chunks))
@@ -345,9 +333,7 @@ def _read_metadata_cache(ws: Workspace, paper_id: str) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
 
-def _build_one(
-    ws, config, manifest, path, forced, refresh, present, resources, openalex, report, on_file
-) -> None:
+def _build_one(ws, config, manifest, path, present, resources, openalex, report, on_file) -> None:
     key = ws.rel(path)
     if on_file:
         on_file(key)
@@ -359,7 +345,7 @@ def _build_one(
         parsed: ParsedPaper | None = None
 
         parsed_path = ws.parsed_dir / cache_name(entry["paper_id"] or "none")
-        if "parse" in forced or not _is_done(entry, "parse", fps["parse"], parsed_path):
+        if not _is_done(entry, "parse", fps["parse"], parsed_path):
             parsed = parse_pdf(path, sha, key)
             _check_unique_id(manifest, key, parsed.paper_id, present)
             entry["paper_id"] = parsed.paper_id
@@ -379,7 +365,7 @@ def _build_one(
 
         current_stage = "chunk"
         chunks_path = ws.chunks_dir / cache_name(entry["paper_id"])
-        if "chunk" in forced or not _is_done(entry, "chunk", fps["chunk"], chunks_path):
+        if not _is_done(entry, "chunk", fps["chunk"], chunks_path):
             if parsed is None:
                 parsed = ParsedPaper.from_dict(json.loads(parsed_path.read_text()))
             chunks = chunk_paper(
@@ -399,7 +385,7 @@ def _build_one(
         done = _is_done(entry, "embed", fps["embed"], chunks_path) and (
             store.paper_chunk_count(pid) == entry["stats"].get("chunks")
         )
-        if "embed" in forced or not done:
+        if not done:
             chunks = json.loads(chunks_path.read_text())
             vectors = emb.embed_documents([c["text"] for c in chunks])
             paper = {
@@ -420,12 +406,11 @@ def _build_one(
         if openalex is None:
             report.skipped["metadata"] += 1
         elif (
-            "metadata" in forced
-            or not _is_done(entry, "metadata", fps["metadata"], cache_path)
+            not _is_done(entry, "metadata", fps["metadata"], cache_path)
             or store.paper_metadata_status(pid) is None
         ):
             # The cache holds the raw OpenAlex response, so parsing changes need no refetch.
-            cached = None if refresh == "metadata" else _read_metadata_cache(ws, pid)
+            cached = _read_metadata_cache(ws, pid)
             if cached is None or "work" not in cached:
                 if parsed is None:
                     parsed = ParsedPaper.from_dict(json.loads(parsed_path.read_text()))
@@ -446,7 +431,7 @@ def _build_one(
         extraction_path = ws.extraction_dir / cache_name(pid)
         if not config.extraction.enabled:
             report.skipped["extract"] += 1
-        elif "extract" in forced or not _is_done(entry, "extract", fps["extract"], extraction_path):
+        elif not _is_done(entry, "extract", fps["extract"], extraction_path):
             results = _extract_paper(
                 ws,
                 config,
@@ -454,7 +439,6 @@ def _build_one(
                 chunks_path,
                 extraction_path,
                 resources,
-                use_cache=refresh != "extract",
                 on_chunk=lambda i, n: on_file and on_file(f"{key} (extract {i}/{n})"),
             )
             # The graph is written after resolution, once every paper is extracted.
@@ -487,7 +471,7 @@ def _build_one(
 
 
 def _check_unique_id(manifest: Manifest, key: str, paper_id: str, present: set[str]) -> None:
-    # Entries for files no longer in corpus/ do not count; sync removes them.
+    # Entries for files no longer in corpus/ do not count; ingest removes them.
     for other_key, other in manifest.papers.items():
         if other_key != key and other_key in present and other.get("paper_id") == paper_id:
             raise ValueError(f"paper id {paper_id} already used by {other_key}")
@@ -526,7 +510,7 @@ def paper_statuses(ws: Workspace, config: Config) -> list[PaperStatus]:
             }
             stages = [s for s in STAGES if not disabled.get(s)]
             done = all(entry["stages"].get(s, {}).get("fingerprint") == fps[s] for s in stages)
-            state, detail = ("built", "") if done else ("stale", "rerun init")
+            state, detail = ("built", "") if done else ("stale", "rerun ingest")
             if stats.get("used_page_fallback"):
                 detail = "no sections found; page-based chunks"
         rows.append(
@@ -552,18 +536,17 @@ def section_kind_counts(ws: Workspace) -> dict[str, int]:
     return counts
 
 
-def sync(
+def ingest(
     ws: Workspace,
     config: Config,
     *,
+    rebuild: bool = False,
     on_file: Callable[[str], None] | None = None,
     store_factory: Callable[[Config], GraphStore] | None = None,
     **factories,
 ) -> BuildReport:
-    """Apply corpus changes: delete papers whose files are gone, then build the rest.
-
-    New and changed files are handled by build, which skips unchanged ones.
-    """
+    """Bring the graph in line with data/corpus/: delete papers whose files are gone, then
+    build the rest (build skips unchanged work; rebuild redoes it, see build)."""
     ws.ensure_subdirs()
     manifest = Manifest.load(ws.manifest_path)
     present = {ws.rel(p) for p in ws.corpus_files()}
@@ -585,6 +568,8 @@ def sync(
                 manifest.save()
         finally:
             store.close()
-    report = build(ws, config, on_file=on_file, store_factory=store_factory, **factories)
+    report = build(
+        ws, config, rebuild=rebuild, on_file=on_file, store_factory=store_factory, **factories
+    )
     report.removed = gone
     return report

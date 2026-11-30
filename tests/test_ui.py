@@ -54,12 +54,12 @@ def test_client_raises_api_errors(api):
         api.chunk("missing")
 
 
-def test_library_page_lists_papers_and_starts_sync(api):
+def test_library_page_lists_papers_and_starts_ingest(api):
     at = app_with(api)
     assert not at.exception
     assert at.header[0].value == "Library"
-    sync = next(b for b in at.button if b.label == "Sync corpus")
-    sync.click().run()
+    ingest = next(b for b in at.button if b.label == "Ingest corpus")
+    ingest.click().run()
     assert not at.exception
     assert "job" in at.session_state
 

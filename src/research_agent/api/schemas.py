@@ -93,7 +93,7 @@ class DocumentOut(BaseModel):
 
 class JobOut(BaseModel):
     id: str
-    kind: Literal["sync"]
+    kind: Literal["ingest"]
     state: Literal["queued", "running", "done", "failed"]
     created_at: str
     finished_at: str | None = None

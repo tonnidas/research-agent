@@ -26,17 +26,8 @@ from .config import ConfigError, load_config
 from .db import GraphStore, StoreError
 from .eval.dataset import DatasetError
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
-from .ingest.run import (
-    CORPUS_STAGES,
-    STAGES,
-    BuildError,
-    build,
-    paper_statuses,
-    section_kind_counts,
-)
-from .ingest.run import (
-    sync as run_sync,
-)
+from .ingest.run import STAGES, BuildError, paper_statuses, section_kind_counts
+from .ingest.run import ingest as run_ingest
 from .mcp_server import build_server
 from .models import ModelError, chat_model, embedder
 from .retrieval.search import Search
@@ -71,59 +62,24 @@ def _load_workspace_config(ws: Workspace):
 
 
 @app.command()
-def init(
-    rebuild: bool = typer.Option(False, "--rebuild", help="Drop the build cache and rebuild."),
-    stage: str | None = typer.Option(
-        None,
-        "--stage",
-        help=f"Rerun one stage and the ones after it: {', '.join(STAGES + CORPUS_STAGES)}.",
+def ingest(
+    rebuild: bool = typer.Option(
+        False, "--rebuild", help="Drop the build cache and rebuild every paper."
     ),
-    limit: int | None = typer.Option(None, "--limit", min=1, help="Process only the first N."),
 ) -> None:
-    """Build the graph and index for data/corpus/ (data/ must exist)."""
+    """Bring the graph and index in line with data/corpus/: build new and changed PDFs,
+    remove deleted ones. Unchanged work is skipped."""
     ws = current_workspace()
-    if stage is not None and stage not in STAGES + CORPUS_STAGES:
-        choices = ", ".join(STAGES + CORPUS_STAGES)
-        console.print(f"[red]Unknown stage '{stage}'.[/red] Choose from: {choices}.")
-        raise typer.Exit(code=1)
     config = _load_workspace_config(ws)
-    _preflight(ws, config, allow=("Embedding index",) if rebuild or stage == "embed" else ())
-    if not ws.corpus_files():
-        console.print(f"No PDFs in {ws.corpus_dir}. Add some and run init again.")
-        return
-
+    _preflight(ws, config, allow=("Embedding index",) if rebuild else ())
     try:
-        with console.status("Building...") as spinner:
-            report = build(
-                ws,
-                config,
-                rebuild=rebuild,
-                stage=stage,
-                limit=limit,
-                on_file=lambda key: spinner.update(f"Building {key}"),
+        with console.status("Ingesting...") as spinner:
+            report = run_ingest(
+                ws, config, rebuild=rebuild, on_file=lambda key: spinner.update(f"Building {key}")
             )
     except BuildError as e:
-        console.print(f"[red]Build stopped:[/red] {e}")
-        console.print("Progress so far is saved; fix the problem and run init again.")
-        raise typer.Exit(code=1) from e
-
-    _print_build_report(report)
-    if report.failed:
-        raise typer.Exit(code=1)
-
-
-@app.command()
-def sync() -> None:
-    """Apply corpus changes since the last run."""
-    ws = current_workspace()
-    config = _load_workspace_config(ws)
-    _preflight(ws, config)
-    try:
-        with console.status("Syncing...") as spinner:
-            report = run_sync(ws, config, on_file=lambda key: spinner.update(f"Building {key}"))
-    except BuildError as e:
-        console.print(f"[red]Sync stopped:[/red] {e}")
-        console.print("Progress so far is saved; fix the problem and run sync again.")
+        console.print(f"[red]Ingest stopped:[/red] {e}")
+        console.print("Progress so far is saved; fix the problem and run ingest again.")
         raise typer.Exit(code=1) from e
     _print_build_report(report)
     if report.failed:
@@ -219,7 +175,7 @@ def _preflight(ws: Workspace, config, *, allow: tuple[str, ...] = (), stderr: bo
     """Check config, Neo4j, Ollama, keys, and the index before a command does any work.
 
     On failure: print every check and how to fix it, and stop. allow names checks
-    whose failure the command itself fixes (init --stage embed re-embeds).
+    whose failure the command itself fixes (ingest --rebuild re-embeds).
     """
     out = Console(stderr=True) if stderr else console
     results = [
@@ -271,7 +227,7 @@ def eval_cmd(
     try:
         with GraphStore.connect(config) as store:
             if store.embedding_meta() is None:
-                console.print("No embeddings yet. Run init first.")
+                console.print("No embeddings yet. Run ingest first.")
                 raise typer.Exit(code=1)
             with console.status("Evaluating...") as spinner:
                 run = run_eval(

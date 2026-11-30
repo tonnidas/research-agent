@@ -80,7 +80,7 @@ def services(ws, **kw):
         store=Store(),
         agent=Agent(),
         checks=lambda c: [CheckResult("Neo4j", "ok", "fake")],
-        sync=lambda ws, config, on_file: BuildReport(files=0),
+        ingest=lambda ws, config, on_file: BuildReport(files=0),
     )
     defaults.update(kw)
     return Services(ws, Config(), **defaults)
@@ -126,18 +126,18 @@ def test_upload_validates_and_does_not_overwrite_by_default(ws):
     assert c.post("/documents", files={"file": ("y.pdf", b"hello")}).status_code == 422
 
 
-def test_sync_runs_in_the_background_one_at_a_time(ws):
+def test_ingest_runs_in_the_background_one_at_a_time(ws):
     release = threading.Event()
 
-    def slow_sync(ws, config, on_file):
+    def slow_ingest(ws, config, on_file):
         on_file("corpus/a.pdf")
         release.wait(5)
         return BuildReport(files=1)
 
-    c = client(services(ws, sync=slow_sync))
-    job = c.post("/sync").json()
+    c = client(services(ws, ingest=slow_ingest))
+    job = c.post("/ingest").json()
     assert job["state"] in ("queued", "running")
-    assert c.post("/sync").status_code == 409
+    assert c.post("/ingest").status_code == 409
     release.set()
     for _ in range(50):
         status = c.get(f"/jobs/{job['id']}").json()
@@ -149,12 +149,12 @@ def test_sync_runs_in_the_background_one_at_a_time(ws):
     assert c.get("/jobs/nope").status_code == 404
 
 
-def test_failed_sync_reports_the_error(ws):
+def test_failed_ingest_reports_the_error(ws):
     def broken(ws, config, on_file):
         raise RuntimeError("neo4j down")
 
-    c = client(services(ws, sync=broken))
-    job_id = c.post("/sync").json()["id"]
+    c = client(services(ws, ingest=broken))
+    job_id = c.post("/ingest").json()["id"]
     for _ in range(50):
         status = c.get(f"/jobs/{job_id}").json()
         if status["state"] == "failed":
