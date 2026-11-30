@@ -38,6 +38,7 @@ research_agent/
     ├── cache/             # parsed text, chunks, metadata, extractions
     ├── neo4j/             # database files
     ├── eval/              # questions, gold edges, runs
+    ├── manifest.json      # build state per PDF
     └── chat.json          # the chat history (web UI)
 ```
 
@@ -66,112 +67,34 @@ research_agent/
 
    Run `chmod 600 .env` so only you can read it.
 
-4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). The committed config uses Amazon Bedrock in `us-west-2` (Claude Sonnet 5.5 answers, Claude Opus 5.5 judges, Cohere Rerank), which needs AWS credentials. To run fully local, use `provider: ollama` for every role (with `num_predict` instead of `max_tokens`) and remove the reranker. Every setting is listed in [Flow](#setup-once).
+4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). The committed config uses Amazon Bedrock in `us-west-2` (Claude Sonnet 5.5 answers, Claude Opus 5.5 judges, Cohere Rerank), which needs AWS credentials. To run fully local, use `provider: ollama` for every role (with `num_predict` instead of `max_tokens`) and remove the reranker. Every setting is listed in [Configuration](#configuration).
 
-5. Create the data folder (`data/` is not in git) and start Neo4j (published on `127.0.0.1` only, data in `data/neo4j/`):
+5. Create the data folder (`data/` is not in git) and start Neo4j 5.26 Community (container `research-agent-neo4j`, published on `127.0.0.1` only: 7474 console, 7687 Bolt; data in `data/neo4j/`):
 
    ```bash
    mkdir -p data/corpus
    docker compose up -d
    ```
 
-There is no separate check command. Every command except `status` first checks that `data/` and `config.yaml` exist, Neo4j is reachable with the password, every model client can be built, Ollama has the models, and the vector index matches the embedding model. It prints one `Checks: ...` line, or a table with how to fix each failure and stops. Details: [Flow](#preflight).
+There is no separate check command: every command except `status` runs the [preflight checks](#preflight) first and stops with how to fix any failure.
 
-## Run
+## Configuration
 
-Put PDFs in `data/corpus/`, then:
+`config.yaml` in the repo root holds every setting:
 
-```bash
-python research_agent.py ingest                # build the graph and index
-python research_agent.py serve                 # API and web UI: http://127.0.0.1:8501
-```
+- **Models per role** (`models:`), each with `provider` (a LangChain provider name for `init_chat_model`, or for `init_embeddings` in the `embeddings` role), `model`, and `params` (passed as-is to the provider's model class, for example `region_name` and `max_tokens` for Bedrock, or `num_predict` and `reasoning` for Ollama):
+  - `answer`: writes the cited answer.
+  - `agent`: the chat agent (tool calls, and the standalone question for `search_papers`), plus the `adaptive` strategy's classify and evidence-check calls and Text2Cypher.
+  - `extractor`: extracts entities and relationships during ingest, and confirms entity merges.
+  - `judge`: scores answers in eval; best a different model from `answer`.
+  - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
+- **Retrieval:** `top_k` (passages sent to the answer model), `reranker` (a Bedrock rerank model with its `region`, or remove it), and `candidates` (passages each search gathers before fusion, reranking, and the `top_k` cut; the same with or without a reranker).
+- **Build:** `chunking` (passage size and overlap), `extraction` (on or off, and which section kinds), `resolution` (on or off, similarity threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
+- **Neo4j:** `uri`. The user (`neo4j`), the password variable (`NEO4J_PASSWORD` in `.env`), and the database (`neo4j`) are fixed by `docker-compose.yml`.
 
-| Command | What it does |
-|---|---|
-| `ingest` | Build new and changed PDFs in `data/corpus/` and remove deleted ones; `--rebuild` rebuilds every paper. |
-| `status` | Per-paper build status and counts. |
-| `eval` | Run the benchmark in `data/eval/` and write a report. |
-| `serve` | Local API (`127.0.0.1:8000`) and the Streamlit app (`127.0.0.1:8501`). |
-| `mcp` | MCP server over stdio, for MCP clients. |
+Changing a chat model keeps all existing work: only new LLM calls use it.
 
-### Web UI
-
-```bash
-python research_agent.py serve               # http://127.0.0.1:8501
-```
-
-`serve` starts the API on `127.0.0.1:8000` (docs at `/docs`) and the Streamlit app (Library, Chat, Explore, Evaluation); Both log to the same terminal, each line tagged `[api]` or `[ui]`; Ctrl-C stops both.
-
-### MCP Server
-
-`python research_agent.py mcp` serves read-only tools for searching and reading the corpus over stdio. It does not answer questions; the calling model does. The MCP client starts it; it opens no network port.
-
-| Tool | Returns |
-|---|---|
-| `search_passages(query, k)` | Passages by vector + BM25 search, reranked |
-| `search_graph(question, k)` | Linked entities, graph paths, facts, and their passages |
-| `graph_schema()` | Node labels, relationship patterns, and properties |
-| `run_cypher(cypher)` | Rows of one read-only Cypher query (max 50, 5 s timeout) |
-| `get_passage(chunk_id, context)` | A passage, optionally with its neighbors |
-| `list_papers()` | Every paper with title, year, venue, and authors |
-| `get_paper(paper_id)` | Metadata, sections, and in-corpus citations |
-| `find_entity(name)` | An entity by name or alias, plus close matches |
-| `get_neighborhood(entity_id, label, hops)` | Nodes and edges with evidence (hops=2: 30k to 50k tokens) |
-
-For example, in `~/.kiro/settings/mcp.json` (or Claude Desktop's config):
-
-```json
-{
-  "mcpServers": {
-    "research_agent": {
-      "command": "/path/to/miniconda3/envs/research_agent/bin/python",
-      "args": ["/path/to/research_agent/research_agent.py", "mcp"]
-    }
-  }
-}
-```
-
-### Browsing the Graph
-
-Open <http://127.0.0.1:7474> (user `neo4j`, password from `.env`):
-
-```cypher
-MATCH (a:Paper)-[c:CITES]->(b:Paper) RETURN a.title, b.title
-```
-
-Step-by-step flow of every command: [Flow](#flow).
-
-## Tests
-
-```bash
-pytest
-```
-
-## Flow
-
-What happens, step by step, for each command. Paths are relative to the repo root. Models are the ones in the current `config.yaml`.
-
-### Setup (once)
-
-1. The user creates `.env` in the repo root with `NEO4J_PASSWORD` (and the API key any provider in `config.yaml` needs).
-2. The user updates `config.yaml` in the repo root to choose the models and settings:
-   - **Models per role** (`models:`), each with `provider` (a LangChain provider name for `init_chat_model`, or for `init_embeddings` in the `embeddings` role), `model`, and `params` (passed as-is to the provider's model class, for example `region_name` and `max_tokens` for Bedrock, or `num_predict` and `reasoning` for Ollama):
-     - `answer`: writes the cited answer.
-     - `agent`: the chat agent (tool calls, and the standalone question for `search_papers`), plus the `adaptive` strategy's classify and evidence-check calls and Text2Cypher.
-     - `extractor`: extracts entities and relationships during ingest, and confirms entity merges.
-     - `judge`: scores answers in eval; best a different model from `answer`.
-     - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
-   - **Retrieval:** `top_k` (passages sent to the answer model), `reranker` (a Bedrock rerank model with its `region`, or remove it), and `candidates` (passages each search gathers before fusion, reranking, and the `top_k` cut; the same with or without a reranker).
-   - **Build:** `chunking` (passage size and overlap), `extraction` (on or off, and which section kinds), `resolution` (on or off, similarity threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
-   - **Neo4j:** `uri`. The user (`neo4j`), the password variable (`NEO4J_PASSWORD` in `.env`), and the database (`neo4j`) are fixed by `docker-compose.yml`.
-
-   Changing a chat model keeps all existing work: only new LLM calls use it.
-3. The user pulls the Ollama models the config uses, for example `ollama pull nomic-embed-text`.
-4. The user creates `data/corpus/` (`mkdir -p data/corpus`). `data/` is git-ignored, so a fresh clone does not have it.
-5. The user runs `docker compose up -d`. Neo4j 5.26 Community starts as container `research-agent-neo4j` on 127.0.0.1 (7474 console, 7687 Bolt), with its files in `data/neo4j/`.
-6. There is no separate check command: every command runs the preflight checks (see Preflight) first.
-
-### Preflight
+## Preflight
 
 Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before any other work.
 
@@ -191,7 +114,26 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
 
 `mcp` prints the checks to stderr, because stdout carries the MCP protocol. `GET /health` in the API runs the same service checks.
 
-### Ingest
+## Run
+
+Put PDFs in `data/corpus/`, then:
+
+```bash
+python research_agent.py ingest                # build the graph and index
+python research_agent.py serve                 # API and web UI: http://127.0.0.1:8501
+```
+
+| Command | What it does |
+|---|---|
+| `ingest` | Build new and changed PDFs in `data/corpus/` and remove deleted ones; `--rebuild` rebuilds every paper. |
+| `status` | Per-paper build status and counts. |
+| `eval` | Run the benchmark in `data/eval/` and write a report. |
+| `serve` | Local API (`127.0.0.1:8000`, docs at `/docs`) and the Streamlit app (`127.0.0.1:8501`). |
+| `mcp` | MCP server over stdio, for MCP clients. |
+
+Each command has its own section below, step by step. Paths are relative to the repo root; models are the ones in the current `config.yaml`.
+
+## Ingest
 
 1. The user adds, replaces, or deletes PDFs in `data/corpus/` and runs `ingest`.
 2. The app loads `config.yaml` and `.env` and runs the preflight checks (see Preflight). It does not create `config.yaml` or `data/`.
@@ -213,7 +155,7 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
    - It writes entity nodes and relationship edges to Neo4j. Each edge stores `source_chunk_ids`, the passages that state it.
 11. It prints a table of stages run or skipped, the graph counts, and the list of removed files.
 
-### Strategies (eval)
+## Strategies (eval)
 
 `eval` compares three strategies on the same questions: `vector`, `hybrid`, and `adaptive`. Each runs the steps below. The chat agent's `search_papers` tool runs the `adaptive` strategy (Chat step 2).
 
@@ -236,9 +178,9 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
 2. **Answer:** one LLM call (answer model: Claude Sonnet 5.5) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
 3. **Check:** the app removes citations outside the 8 passages and labels such as `[Graph facts]`, warns about uncited sentences, and maps each [n] to its paper, section, pages, and chunk ID.
 
-### Chat
+## Chat
 
-1. A message arrives at `POST /chat` (the Chat page). On the first message, the API connects to Neo4j, builds the model clients, and starts the MCP server in the same process.
+1. A message arrives at `POST /chat` (the Chat page). On the first message, the API builds the chat agent and starts the MCP server in the same process, on the same Neo4j connection and model clients as the other routes.
 2. The `agent_tools` LangGraph agent runs one turn:
 
    ```text
@@ -257,9 +199,17 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
 3. For replies the LLM writes, the app checks the answer: `[chunk_id]` citations become [1], [2], and citations to passages that no tool returned are removed with a warning. A reply starting with `NOT_SUPPORTED` is a refusal. Replies from `search_papers` were already checked in Strategies step 3.
 4. The API saves the turn to `data/chat.json` (the message, the answer, its citations with passage text, and the trace) and returns it.
 
-### Eval
+## Serve
 
-1. The user runs `eval`, optionally with `--strategies`, `--sample`, or `--resume <run-id>`.
+1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Both log to the terminal, tagged `[api]` and `[ui]`. Ctrl-C stops both.
+2. **Library page:** upload PDFs (`POST /documents` writes to `data/corpus/`), click Ingest corpus (`POST /ingest` runs the Ingest steps as a background job), and click Refresh (`GET /jobs/{id}`) until it is done.
+3. **Chat page:** the page loads the saved chat history (`GET /chat`) with tool calls, citations, and traces, and no model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4 with the MCP server in the same process and saves the turn. **Archive chat history** (`POST /chat/archive`) moves the history to `data/chat_archive_<time>.json`.
+4. **Explore page:** type an entity (`/entities/search`, then the neighborhood endpoint), see the graph, and read an edge's evidence (`/chunks/{id}`).
+5. **Evaluation page:** pick a run (`/eval/runs`) and read its report.
+
+## Eval
+
+1. The user runs `eval`, optionally with `--strategies`, `--questions`, `--sample`, `--resume <run-id>`, or `--extraction-only` (score only the extracted edges).
 2. For each question in `data/eval/questions.jsonl` and each strategy, the app runs Strategies steps 1 to 3. The chat agent is not evaluated; on standalone questions its `search_papers` runs the `adaptive` strategy.
 3. **Scoring:**
    - It matches each gold quote to `Chunk` IDs and computes R@5 and MRR on the retrieved passages.
@@ -267,19 +217,23 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
    - It records refusals, latency, and tokens.
 4. It also scores the extracted edges in Neo4j against `data/eval/gold_edges.jsonl`.
 5. It appends each result to `results.jsonl` as soon as it is done, so `--resume` can continue an interrupted run.
-6. It prints the summary table and writes `report.md` and `summary.json` to `data/eval/runs/<id>/`.
+6. It prints the summary table and the extraction score, and writes `report.md` and `summary.json` to `data/eval/runs/<id>/`.
 
-### Serve
+## MCP
 
-1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Both log to the terminal, tagged `[api]` and `[ui]`. Ctrl-C stops both.
-2. **Library page:** upload PDFs (`POST /documents` writes to `data/corpus/`), click Ingest corpus (`POST /ingest` runs the Ingest steps as a background job), and click Refresh (`GET /jobs/{id}`) until it is done.
-3. **Chat page:** the page loads the saved chat history (`GET /chat`) with tool calls, citations, and traces, and no model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4 with the MCP server in the same process and saves the turn. **Archive chat history** (`POST /chat/archive`) moves the history to `data/chat_archive_<time>.json`.
-4. **Explore page:** type an entity (`/entities/search`, then the neighborhood endpoint), see the graph, and read an edge's evidence (`/chunks/{id}`).
-5. **Evaluation page:** pick a run (`/eval/runs`) and see its tables and report.
+1. The user adds the server to an MCP client's config, for example `~/.kiro/settings/mcp.json` (Kiro) or Claude Desktop's config:
 
-### MCP
+   ```json
+   {
+     "mcpServers": {
+       "research_agent": {
+         "command": "/path/to/miniconda3/envs/research_agent/bin/python",
+         "args": ["/path/to/research_agent/research_agent.py", "mcp"]
+       }
+     }
+   }
+   ```
 
-1. The user adds the server to an MCP client's config (Kiro, Claude Desktop).
 2. The client starts `research_agent.py mcp` as a subprocess over stdio (no network port) and lists its tools.
 3. The client's model decides which tools to call and writes the answer itself; the server never answers. Every tool is read-only and returns JSON. The logic lives in `src/research_agent/tools.py`; `mcp_server.py` only registers it.
    - `search_passages(query, k)`: Strategies step 1's passage search (Neo4j vector index + full-text BM25, merged by RRF), then Cohere rerank to `k` (max 20).
@@ -290,3 +244,17 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
    - `list_papers()` and `get_paper(paper_id)`: paper metadata, authors, section titles, and in-corpus citations (CITES).
    - `find_entity(name)` and `get_neighborhood(entity_id, label, hops)`: entity lookup and its edges with evidence chunk IDs. The tool description warns that results are large: about 3k to 13k tokens at `hops=1` and 30k to 50k at `hops=2`, because shared datasets and baselines connect to most papers.
 4. The reranker is the only model call in the server; the other tools read Neo4j only.
+
+## Browsing the Graph
+
+Open <http://127.0.0.1:7474> (user `neo4j`, password from `.env`):
+
+```cypher
+MATCH (a:Paper)-[c:CITES]->(b:Paper) RETURN a.title, b.title
+```
+
+## Tests
+
+```bash
+pytest
+```
