@@ -94,7 +94,7 @@ python research_agent.py serve                 # API and web UI: http://127.0.0.
 | `sync` | Apply added, changed, or removed PDFs. |
 | `status` | Per-paper build status and counts. |
 | `eval` | Run the benchmark in `data/eval/` and write a report. |
-| `serve` | Local API and the Streamlit app; `--no-ui` for the API only. |
+| `serve` | Local API (`127.0.0.1:8000`) and the Streamlit app (`127.0.0.1:8501`). |
 | `mcp` | MCP server over stdio, for MCP clients. |
 
 ### Web UI
@@ -103,7 +103,7 @@ python research_agent.py serve                 # API and web UI: http://127.0.0.
 python research_agent.py serve               # http://127.0.0.1:8501
 ```
 
-`serve` starts the API on `127.0.0.1:8000` (docs at `/docs`) and the Streamlit app (Library, Chat, Explore, Evaluation); Ctrl-C stops both. `--no-ui` starts the API alone.
+`serve` starts the API on `127.0.0.1:8000` (docs at `/docs`) and the Streamlit app (Library, Chat, Explore, Evaluation); Both log to the same terminal, each line tagged `[api]` or `[ui]`; Ctrl-C stops both.
 
 ### MCP Server
 
@@ -283,7 +283,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
 
 ### Serve
 
-1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host or Origin is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Ctrl-C stops both. `--no-ui` starts the API alone.
+1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host or Origin is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Both log to the terminal, tagged `[api]` and `[ui]`. Ctrl-C stops both.
 2. **Library page:** upload PDFs (`POST /documents` writes to `data/corpus/`), click Sync (`POST /sync` runs the Sync steps as a background job), and click Refresh (`GET /jobs/{id}`) until it is done.
 3. **Chat page:** the page loads the saved chat history (`GET /chat`) with tool calls, citations, and traces, and no model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4 with the MCP server in the same process and saves the turn. **Archive chat history** (`POST /chat/archive`) moves the history to `data/chat_archive_<time>.json`.
 4. **Explore page:** type an entity (`/entities/search`, then the neighborhood endpoint), see the graph, and read an edge's evidence (`/chunks/{id}`).
