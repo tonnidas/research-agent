@@ -1,27 +1,25 @@
-"""FastAPI service over the core package. Local, single-user, bound to 127.0.0.1 by `serve`.
+"""FastAPI service for the web UI. Local, single-user, bound to 127.0.0.1 by `serve`.
+
+Read-only for the corpus and Neo4j: ingest runs from the CLI. The only writes are the
+chat history (data/chat.json).
 
 There is no login: only local processes can connect. TrustedHostMiddleware rejects a
 Host that is not loopback, which blocks DNS rebinding from a web page in the browser.
-Origin is not checked, so a cross-site page can still post to /documents and /ingest
-without reading the reply.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 import threading
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Annotated
 
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import Body, FastAPI, HTTPException, Query
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ..chat.agent import SyncAgent, make_research
@@ -31,18 +29,14 @@ from ..core.config import Config
 from ..core.db import StoreError
 from ..core.models import ModelError, chat_model, model_id
 from ..core.workspace import Workspace
-from ..ingest.run import BuildError, paper_statuses
-from ..ingest.run import ingest as run_ingest
+from ..ingest.run import paper_statuses
 from ..retrieval.corpus import Corpus, find_entity, get_neighborhood, get_passage, open_corpus
-from .jobs import JobBusy, JobOut, Jobs
 
 # Bedrock errors, such as an expired AWS token.
 PROVIDER_ERRORS = (BotoCoreError, ClientError)
 
 # serve binds IPv4 only; TrustedHostMiddleware cannot parse a bracketed IPv6 Host.
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
-MAX_UPLOAD_BYTES = 100 * 1024 * 1024
-PDF_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.pdf$")
 RUN_ID = re.compile(r"^\d{8}T\d{6}Z(-\d+)?$")
 
 
@@ -57,8 +51,6 @@ class Services:
     # The chat agent (chat.agent.SyncAgent): anything with ask(message, history).
     agent: object | None = None
     checks: Callable[[Config], list] = run_checks
-    ingest: Callable[..., object] = run_ingest
-    jobs: Jobs = field(default_factory=Jobs)
     history: ChatHistory = field(init=False)
     # The agent runs on its own event loop, one turn at a time.
     agent_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -117,45 +109,6 @@ def create_app(services: Services) -> FastAPI:
     def status() -> dict:
         papers = [asdict(p) for p in paper_statuses(s.ws, s.config)]
         return {"papers": papers, "graph": corpus().store.graph_counts()}
-
-    @app.post("/documents", status_code=201)
-    async def upload(file: Annotated[UploadFile, File()], replace: bool = False) -> dict:
-        name = Path(file.filename or "").name
-        if not PDF_NAME.match(name):
-            raise HTTPException(
-                422, "file name must be letters, digits, '.', '_', '-' and end in .pdf"
-            )
-        data = await file.read(MAX_UPLOAD_BYTES + 1)
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, f"file is larger than {MAX_UPLOAD_BYTES // 2**20} MB")
-        if not data.startswith(b"%PDF"):
-            raise HTTPException(422, "not a PDF")
-        s.ws.corpus_dir.mkdir(parents=True, exist_ok=True)
-        target = s.ws.corpus_dir / name
-        existed = target.exists()
-        if existed and not replace:
-            raise HTTPException(409, f"{name} already exists; pass replace=true to overwrite")
-        tmp = target.with_name(f".{name}.upload")
-        tmp.write_bytes(data)
-        os.replace(tmp, target)
-        return {"file": s.ws.rel(target), "bytes": len(data), "replaced": existed}
-
-    @app.post("/ingest", status_code=202)
-    def ingest() -> JobOut:
-        def run(on_file):
-            return s.ingest(s.ws, s.config, on_file=on_file)
-
-        try:
-            return s.jobs.start_ingest(run)
-        except JobBusy as e:
-            raise HTTPException(409, str(e)) from e
-
-    @app.get("/jobs/{job_id}")
-    def job(job_id: str) -> JobOut:
-        found = s.jobs.get(job_id)
-        if found is None:
-            raise HTTPException(404, "no such job")
-        return found
 
     @app.get("/chat")
     def chat_history() -> dict:
@@ -241,9 +194,5 @@ def create_app(services: Services) -> FastAPI:
             "results": results,
             "report_md": report.read_text() if report.exists() else "",
         }
-
-    @app.exception_handler(BuildError)
-    async def build_error(_, exc: BuildError):
-        return JSONResponse({"detail": str(exc)}, status_code=500)
 
     return app

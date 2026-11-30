@@ -28,7 +28,6 @@ dependencies = [
     "pyvis>=0.3",
     "fastapi>=0.115",
     "uvicorn>=0.30",
-    "python-multipart>=0.0.9",
     "fastmcp>=4",
     # serve runs the Streamlit app.
     "streamlit>=1.40",

@@ -39,38 +39,9 @@ def library(api: ApiClient) -> None:
         for c in health["checks"]:
             if c["status"] == "fail":
                 st.error(f"{c['name']}: {c['detail']}. {c['fix']}")
-    uploads = st.file_uploader("Add PDFs", type=["pdf"], accept_multiple_files=True)
-    replace = st.checkbox("Replace files with the same name")
-    if uploads and st.button("Upload"):
-        for f in uploads:
-            try:
-                out = api.upload(f.name, f.getvalue(), replace=replace)
-                st.success(f"Added {out['file']}")
-            except ApiError as e:
-                st.error(f"{f.name}: {e}")
-    col1, col2 = st.columns(2)
-    if col1.button("Ingest corpus"):
-        try:
-            st.session_state["job"] = api.ingest()["id"]
-        except ApiError as e:
-            st.error(str(e))
-    job_id = st.session_state.get("job")
-    if job_id:
-        col2.button("Refresh progress")
-        job = api.job(job_id)
-        if job["state"] in ("queued", "running"):
-            st.info(
-                f"Ingest {job['state']}: {job['files_done']} file(s) done, now {job['current']}"
-            )
-        elif job["state"] == "failed":
-            st.error(f"Ingest failed: {job['error'] or 'see the report'}")
-        else:
-            report = job["report"] or {}
-            st.success(
-                f"Ingest done: {report.get('files', 0)} file(s), "
-                f"{len(report.get('removed', []))} removed, "
-                f"{report.get('papers_written', 0)} paper(s) rewritten in the graph"
-            )
+    st.caption(
+        "To add or remove papers, change data/corpus/ and run: python research_agent.py ingest"
+    )
     status = api.status()
     st.caption(", ".join(f"{k} {v}" for k, v in status["graph"].items()))
     st.dataframe(

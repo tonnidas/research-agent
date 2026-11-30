@@ -46,14 +46,12 @@ def test_client_raises_api_errors(api):
         api.chunk("missing")
 
 
-def test_library_page_lists_papers_and_starts_ingest(api):
+def test_library_page_is_read_only(api):
     at = app_with(api)
     assert not at.exception
     assert at.header[0].value == "Library"
-    ingest = next(b for b in at.button if b.label == "Ingest corpus")
-    ingest.click().run()
-    assert not at.exception
-    assert "job" in at.session_state
+    assert not any(b.label in ("Upload", "Ingest corpus") for b in at.button)
+    assert any("research_agent.py ingest" in c.value for c in at.caption)
 
 
 def test_chat_page_loads_the_history_and_archives_it(api):

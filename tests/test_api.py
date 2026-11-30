@@ -1,6 +1,4 @@
 import json
-import threading
-import time
 
 import pytest
 from botocore.exceptions import ClientError
@@ -11,12 +9,10 @@ from research_agent.core.checks import CheckResult
 from research_agent.core.config import Config
 from research_agent.core.db import ChunkHit
 from research_agent.core.workspace import Workspace
-from research_agent.ingest.run import BuildReport
 from research_agent.retrieval.answer import AnswerResult, Citation
 from research_agent.retrieval.corpus import Corpus
 
 LOCAL = "http://127.0.0.1:8000"
-PDF = b"%PDF-1.4\n%fake\n"
 
 
 def hit(cid):
@@ -53,7 +49,7 @@ class Store:
 
 
 class Agent:
-    """Fake agent_tools: records each (message, history) and answers with one citation."""
+    """Fake chat agent: records each (message, history) and answers with one citation."""
 
     def __init__(self):
         self.calls = []
@@ -82,7 +78,6 @@ def services(ws, **kw):
         corpus=Corpus(Store(), None, None),
         agent=Agent(),
         checks=lambda c: [CheckResult("Neo4j", "ok", "fake")],
-        ingest=lambda ws, config, on_file: BuildReport(files=0),
     )
     defaults.update(kw)
     return Services(ws, Config(), **defaults)
@@ -99,68 +94,18 @@ def test_rejects_non_local_host(ws):
     assert TestClient(app, base_url="http://localhost:8000").get("/health").status_code == 200
 
 
+def test_corpus_routes_are_gone(ws):
+    c = client(services(ws))
+    for path in ("/documents", "/ingest"):
+        assert c.post(path).status_code in (404, 405)
+    assert c.get("/jobs/x").status_code == 404
+
+
 def test_health_and_status(ws):
     c = client(services(ws))
     body = c.get("/health").json()
     assert body["ok"] is True and body["checks"][0]["name"] == "Neo4j"
     assert c.get("/status").json() == {"papers": [], "graph": {"papers": 1, "chunks": 1}}
-
-
-def test_upload_validates_and_does_not_overwrite_by_default(ws):
-    c = client(services(ws))
-    ok = c.post("/documents", files={"file": ("2101.00001.pdf", PDF, "application/pdf")})
-    assert ok.status_code == 201
-    assert ok.json() == {"file": "corpus/2101.00001.pdf", "bytes": len(PDF), "replaced": False}
-    assert (ws.corpus_dir / "2101.00001.pdf").read_bytes() == PDF
-    again = c.post("/documents", files={"file": ("2101.00001.pdf", PDF, "application/pdf")})
-    assert again.status_code == 409
-    replaced = c.post(
-        "/documents?replace=true", files={"file": ("2101.00001.pdf", PDF, "application/pdf")}
-    )
-    assert replaced.json()["replaced"] is True
-    bad_name = c.post("/documents", files={"file": ("../../x.pdf", PDF, "application/pdf")})
-    assert bad_name.status_code == 201  # the directory part is dropped
-    assert (ws.corpus_dir / "x.pdf").exists()
-    assert c.post("/documents", files={"file": ("a b.pdf", PDF)}).status_code == 422
-    assert c.post("/documents", files={"file": ("x.txt", PDF)}).status_code == 422
-    assert c.post("/documents", files={"file": ("y.pdf", b"hello")}).status_code == 422
-
-
-def test_ingest_runs_in_the_background_one_at_a_time(ws):
-    release = threading.Event()
-
-    def slow_ingest(ws, config, on_file):
-        on_file("corpus/a.pdf")
-        release.wait(5)
-        return BuildReport(files=1)
-
-    c = client(services(ws, ingest=slow_ingest))
-    job = c.post("/ingest").json()
-    assert job["state"] in ("queued", "running")
-    assert c.post("/ingest").status_code == 409
-    release.set()
-    for _ in range(50):
-        status = c.get(f"/jobs/{job['id']}").json()
-        if status["state"] == "done":
-            break
-        time.sleep(0.05)
-    assert status["state"] == "done" and status["files_done"] == 1
-    assert status["report"]["files"] == 1
-    assert c.get("/jobs/nope").status_code == 404
-
-
-def test_failed_ingest_reports_the_error(ws):
-    def broken(ws, config, on_file):
-        raise RuntimeError("neo4j down")
-
-    c = client(services(ws, ingest=broken))
-    job_id = c.post("/ingest").json()["id"]
-    for _ in range(50):
-        status = c.get(f"/jobs/{job_id}").json()
-        if status["state"] == "failed":
-            break
-        time.sleep(0.05)
-    assert status["error"] == "RuntimeError: neo4j down"
 
 
 def test_chat_shares_one_saved_history_and_archives_it(ws):

@@ -40,16 +40,6 @@ class ApiClient:
     def status(self) -> dict:
         return self._call("GET", "/status")
 
-    def upload(self, name: str, data: bytes, replace: bool = False) -> dict:
-        files = {"file": (name, data, "application/pdf")}
-        return self._call("POST", "/documents", params={"replace": replace}, files=files)
-
-    def ingest(self) -> dict:
-        return self._call("POST", "/ingest")
-
-    def job(self, job_id: str) -> dict:
-        return self._call("GET", f"/jobs/{job_id}")
-
     def chat(self, message: str) -> dict:
         """One chat turn: {"at", "message", "answer"}. The API appends it to the history."""
         return self._call("POST", "/chat", json={"message": message})

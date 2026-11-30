@@ -27,7 +27,7 @@ research_agent/
 │   ├── retrieval/         # passage and graph search, adaptive strategy, answer step, corpus read functions
 │   ├── chat/              # chat agent, chat history (data/chat.json), MCP server
 │   ├── eval/              # benchmark and report
-│   ├── api/               # FastAPI service and background ingest jobs
+│   ├── api/               # FastAPI service for the web UI (read-only for the corpus and Neo4j)
 │   └── ui/                # Streamlit app
 ├── tests/
 └── data/                  # everything local (not in git)
@@ -199,7 +199,7 @@ Each command has its own section below, step by step. Paths are relative to the 
 ## Serve
 
 1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Both log to the terminal, tagged `[api]` and `[ui]`. Ctrl-C stops both.
-2. **Library page:** upload PDFs (`POST /documents` writes to `data/corpus/`), click Ingest corpus (`POST /ingest` runs the Ingest steps as a background job), and click Refresh (`GET /jobs/{id}`) until it is done.
+2. **Library page:** each paper's build status and the graph counts (`GET /status`), plus any failed preflight checks (`GET /health`). The UI cannot change the corpus or Neo4j: to add or remove papers, edit `data/corpus/` and run `ingest` from the CLI.
 3. **Chat page:** the page loads the saved chat history (`GET /chat`) with tool calls, citations, and traces, and no model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4 with the MCP server in the same process and saves the turn. **Archive chat history** (`POST /chat/archive`) moves the history to `data/chat_archive_<time>.json`.
 4. **Explore page:** type an entity (`/entities/search`, then the neighborhood endpoint), see the graph, and read an edge's evidence (`/chunks/{id}`).
 5. **Evaluation page:** pick a run (`/eval/runs`) and read its report.
