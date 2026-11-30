@@ -24,8 +24,8 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from ..agent_tools import SyncAgent, make_research
-from ..chat import ChatHistory
+from ..chat.agent import SyncAgent, make_research
+from ..chat.history import ChatHistory
 from ..core.checks import run_checks
 from ..core.config import Config
 from ..core.db import StoreError
@@ -54,7 +54,7 @@ class Services:
     config: Config
     # Store, embedder, and search, shared by every route and the chat agent.
     corpus: Corpus | None = None
-    # The chat agent (agent_tools.SyncAgent): anything with ask(message, history).
+    # The chat agent (chat.agent.SyncAgent): anything with ask(message, history).
     agent: object | None = None
     checks: Callable[[Config], list] = run_checks
     ingest: Callable[..., object] = run_ingest
@@ -73,7 +73,7 @@ class Services:
         return self.corpus
 
     def get_agent(self):
-        """agent_tools with the MCP server in this process."""
+        """The chat agent, with the MCP server in this process."""
         if self.agent is None:
             corpus = self.get_corpus()
             self.agent = SyncAgent(
@@ -164,7 +164,7 @@ def create_app(services: Services) -> FastAPI:
 
     @app.post("/chat")
     def chat(message: Annotated[str, Body(embed=True, min_length=1, max_length=2000)]) -> dict:
-        """One chat turn with agent_tools, appended to the shared history."""
+        """One chat turn with the chat agent, appended to the shared history."""
         try:
             with s.agent_lock:
                 result = s.get_agent().ask(message, s.history.pairs())

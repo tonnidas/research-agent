@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fastmcp import FastMCP
 
-from .retrieval import corpus
+from ..retrieval import corpus
 
 INSTRUCTIONS = """Search and read a corpus of research papers on graph machine learning,
 stored as a knowledge graph (methods, datasets, problems, concepts, papers, authors) plus

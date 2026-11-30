@@ -7,8 +7,8 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .core.workspace import write_json_atomic
-from .retrieval.answer import AnswerResult
+from ..core.workspace import write_json_atomic
+from ..retrieval.answer import AnswerResult
 
 
 class ChatHistory:

@@ -20,6 +20,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from .api.app import Services, create_app
+from .chat.mcp_server import build_server
 from .core.checks import check_config, check_data, run_checks
 from .core.config import ConfigError, load_config
 from .core.db import GraphStore, StoreError
@@ -30,7 +31,6 @@ from .eval.report import extraction_line, summary_lines
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .ingest.run import STAGES, BuildError, paper_statuses, section_kind_counts
 from .ingest.run import ingest as run_ingest
-from .mcp_server import build_server
 from .retrieval.corpus import open_corpus
 from .retrieval.search import Search
 from .ui.client import API_HOST, API_PORT

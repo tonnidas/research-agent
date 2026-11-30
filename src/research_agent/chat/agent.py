@@ -1,4 +1,4 @@
-"""agent_tools: the chat agent. A tool-calling LLM with search_papers plus the MCP tools.
+"""The chat agent: a tool-calling LLM with search_papers plus the MCP tools.
 
     START --> agent --search_papers--> tools --> reply --> END
                 |  ^
@@ -36,12 +36,12 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import BaseModel, Field
 
-from .core.config import Config
-from .core.db import ChunkHit
-from .core.models import chat_model, model_id
+from ..core.config import Config
+from ..core.db import ChunkHit
+from ..core.models import chat_model, model_id
+from ..retrieval.answer import NOT_SUPPORTED, AnswerResult, Citation, ask
+from ..retrieval.corpus import Corpus
 from .mcp_server import build_server
-from .retrieval.answer import NOT_SUPPORTED, AnswerResult, Citation, ask
-from .retrieval.corpus import Corpus
 
 # Tool calls the agent may make in one turn; after that it must answer.
 MAX_TOOL_CALLS = 6
