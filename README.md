@@ -65,7 +65,7 @@ research_agent/
 
    Run `chmod 600 .env` so only you can read it.
 
-4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). The committed config uses Amazon Bedrock in `us-west-2` (Claude Sonnet 5.5 answers, Claude Opus 5.5 judges, Cohere Rerank), which needs AWS credentials. To run fully local, use `provider: ollama` for every role (with `num_predict` instead of `max_tokens`) and remove the reranker. Every setting is listed in [Configuration](#configuration).
+4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). The committed config uses Amazon Bedrock in `us-west-2` (Claude Sonnet 5.5 answers, Claude Opus 5.5 judges, Cohere Rerank), which needs AWS credentials. To run fully local, use `provider: ollama` for every chat role (with `num_predict` instead of `max_tokens`) and `provider: fastembed` for the reranker. Every setting is listed in [Configuration](#configuration).
 
 5. Create the data folder (`data/` is not in git) and start Neo4j 5.26 Community (container `research-agent-neo4j`, published on `127.0.0.1` only: 7474 console, 7687 Bolt; data in `data/neo4j/`):
 
@@ -86,7 +86,8 @@ There is no separate check command: every command except `status` runs the [pref
   - `extractor`: extracts entities and relationships during ingest, and confirms entity merges.
   - `judge`: scores answers in eval; best a different model from `answer`.
   - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
-- **Retrieval:** `top_k` (passages sent to the answer model), `reranker` (a Bedrock rerank model with its `region`, or remove it), and `candidates` (passages each search gathers before fusion, reranking, and the `top_k` cut; the same with or without a reranker).
+  - `reranker` (optional): reorders the fused candidates before the `top_k` cut. `bedrock` (Cohere Rerank, with `params: {region_name: ...}`) or `fastembed` (a local ONNX cross-encoder, for example `BAAI/bge-reranker-v2-m3-int8`, downloaded on first use). LangChain has no common reranker factory, so these two are the only providers. Without it, passages keep the RRF order.
+- **Retrieval:** `top_k` (passages sent to the answer model) and `candidates` (passages each search gathers before fusion, reranking, and the `top_k` cut; the same with or without a reranker).
 - **Build:** `chunking` (passage size and overlap), `extraction` (on or off, and which section kinds), `resolution` (on or off, similarity threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
 - **Neo4j:** `uri`. The user (`neo4j`), the password variable (`NEO4J_PASSWORD` in `.env`), and the database (`neo4j`) are fixed by `docker-compose.yml`.
 
@@ -172,7 +173,7 @@ Each command has its own section below, step by step. Paths are relative to the 
      - `vector`: passage search.
      - `hybrid`: both, merged by RRF.
      - `adaptive`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice); either way the answer step gets the best passages and may reply `NOT_SUPPORTED`.
-   - **Rerank:** Cohere Rerank 3.5 on Bedrock scores the question against up to 50 candidates and keeps the top 8.
+   - **Rerank:** the reranker (Cohere Rerank 3.5 on Bedrock in the committed config) scores the question against up to 50 candidates and keeps the top 8.
 2. **Answer:** one LLM call (answer model: Claude Sonnet 5.5) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
 3. **Check:** the app removes citations outside the 8 passages and labels such as `[Graph facts]`, warns about uncited sentences, and maps each [n] to its paper, section, pages, and chunk ID.
 

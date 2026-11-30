@@ -5,11 +5,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-import boto3
-
 from ..core.config import Config
 from ..core.db import ChunkHit, GraphStore
-from ..core.models import Embedder, ModelError
+from ..core.models import Embedder, Reranker, reranker
 
 # Standard RRF constant: damps the advantage of the very top ranks.
 RRF_K = 60
@@ -37,46 +35,6 @@ def rrf(rankings: dict[str, list[ChunkHit]], k: int) -> tuple[list[ChunkHit], di
     return fused, {cid: ranks[cid] for cid in order}
 
 
-class Reranker:
-    """Scores passages against a query. Only Bedrock (Cohere Rerank) is supported: chat
-    providers such as OpenAI, Anthropic, Groq, and Ollama have no rerank API."""
-
-    def __init__(self, provider: str, model: str, region: str | None):
-        if provider != "bedrock":
-            raise ModelError(f"unsupported reranker provider {provider!r}; only bedrock")
-
-        session = boto3.Session(region_name=region)
-        self._client = session.client("bedrock-agent-runtime")
-        region = session.region_name
-        if not region:
-            raise ModelError("the Bedrock reranker needs a region: set retrieval.reranker.region")
-        self._arn = f"arn:aws:bedrock:{region}::foundation-model/{model}"
-        self.id = f"bedrock/{model}"
-
-    def scores(self, query: str, texts: list[str]) -> list[float]:
-        resp = self._client.rerank(
-            queries=[{"type": "TEXT", "textQuery": {"text": query}}],
-            sources=[
-                {
-                    "type": "INLINE",
-                    "inlineDocumentSource": {"type": "TEXT", "textDocument": {"text": t}},
-                }
-                for t in texts
-            ],
-            rerankingConfiguration={
-                "type": "BEDROCK_RERANKING_MODEL",
-                "bedrockRerankingConfiguration": {
-                    "numberOfResults": len(texts),
-                    "modelConfiguration": {"modelArn": self._arn},
-                },
-            },
-        )
-        out = [0.0] * len(texts)
-        for r in resp["results"]:
-            out[r["index"]] = r["relevanceScore"]
-        return out
-
-
 @dataclass
 class Search:
     """How passages are found and ordered; built once from config."""
@@ -86,10 +44,7 @@ class Search:
 
     @classmethod
     def from_config(cls, config: Config) -> Search:
-        r = config.retrieval
-        ref = r.reranker
-        reranker = Reranker(ref.provider, ref.model, ref.region) if ref else None
-        return cls(reranker, r.candidates)
+        return cls(reranker(config), config.retrieval.candidates)
 
     def passages(self, store: GraphStore, emb: Embedder, query: str, k: int) -> list[ChunkHit]:
         """Top k passages by vector search merged with keyword (BM25) search."""

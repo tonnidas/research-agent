@@ -21,6 +21,8 @@ dependencies = [
     # Imported at startup (all imports are at the top of each module): the Bedrock
     # models and reranker.
     "langchain-aws>=1.0",
+    # Local reranker (ONNX cross-encoders, no PyTorch).
+    "fastembed>=0.9",
     "langchain-core>=1.0",
     "langchain-ollama>=1.0",
     # Other chat providers: install their LangChain package, e.g. pip install langchain-openai.

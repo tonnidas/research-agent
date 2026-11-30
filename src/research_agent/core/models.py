@@ -1,10 +1,12 @@
-"""Chat model and embedding factories. Each role in config.yaml names a LangChain
+"""Chat model, embedding, and reranker factories. Each role in config.yaml names a
 provider, a model, and params for the provider's model class."""
 
 from __future__ import annotations
 
+from fastembed.rerank.cross_encoder import TextCrossEncoder
 from langchain.chat_models import init_chat_model
 from langchain.embeddings import init_embeddings
+from langchain_aws import BedrockRerank
 from langchain_core.language_models import BaseChatModel
 
 from .config import Config, ModelRef
@@ -67,3 +69,50 @@ def embedder(config: Config) -> Embedder:
     except (ImportError, ValueError) as e:
         raise ModelError(f"{model_id(ref)}: {e}") from e
     return Embedder(client, ref.model, model_id(ref))
+
+
+class Reranker:
+    """Scores passages against a query: Cohere Rerank on Bedrock (params: region_name), or
+    a local FastEmbed cross-encoder (ONNX). The local model loads on first use, so
+    building one (as preflight does) is cheap and a process holds one copy."""
+
+    def __init__(self, provider: str, model: str, params: dict):
+        self.provider = provider
+        self.id = f"{provider}/{model}"
+        if provider == "bedrock":
+            # The model ARN needs the region; read it from the client, which also falls back
+            # to AWS_REGION and ~/.aws/config.
+            self._bedrock = BedrockRerank(model_arn="", region_name=params.get("region_name"))
+            region = self._bedrock.client.meta.region_name
+            if not region:
+                raise ModelError("the Bedrock reranker needs a region: set params.region_name")
+            self._bedrock.model_arn = f"arn:aws:bedrock:{region}::foundation-model/{model}"
+        elif provider == "fastembed":
+            supported = {m["model"] for m in TextCrossEncoder.list_supported_models()}
+            if model not in supported:
+                raise ModelError(
+                    f"unknown FastEmbed reranker {model!r}; one of {sorted(supported)}"
+                )
+            self._fastembed_args = (model, params)
+            self._local = None
+        else:
+            raise ModelError(
+                f"unsupported reranker provider {provider!r}; use bedrock or fastembed"
+            )
+
+    def scores(self, query: str, texts: list[str]) -> list[float]:
+        if self.provider == "bedrock":
+            out = [0.0] * len(texts)
+            for r in self._bedrock.rerank(texts, query, top_n=len(texts)):
+                out[r["index"]] = r["relevance_score"]
+            return out
+        if self.provider == "fastembed":
+            if self._local is None:  # the first use downloads the model into FastEmbed's cache
+                model, params = self._fastembed_args
+                self._local = TextCrossEncoder(model, **params)
+            return [float(s) for s in self._local.rerank(query, texts)]
+
+
+def reranker(config: Config) -> Reranker | None:
+    ref = config.models.reranker
+    return Reranker(ref.provider, ref.model, ref.params) if ref else None

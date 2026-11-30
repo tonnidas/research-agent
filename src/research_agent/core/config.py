@@ -39,9 +39,14 @@ class Models(_Strict):
     embeddings: ModelRef = Field(
         default_factory=lambda: ModelRef(provider="ollama", model="nomic-embed-text")
     )
+    # Optional. bedrock (Cohere Rerank, params: region_name) or fastembed (a local
+    # cross-encoder). Reorders the fused candidates before the top_k cut; without it
+    # the RRF order is kept. LangChain has no common reranker factory.
+    reranker: ModelRef | None = None
 
     def roles(self) -> dict[str, ModelRef]:
-        return {name: getattr(self, name) for name in type(self).model_fields}
+        """Every configured role; an unset reranker is left out."""
+        return {name: ref for name in type(self).model_fields if (ref := getattr(self, name))}
 
 
 # serve starts the API here; the API has no login, so it stays on loopback.
@@ -109,20 +114,8 @@ class Resolution(_Strict):
     llm_confirm: bool = True
 
 
-class RerankerRef(_Strict):
-    # Bedrock hosts the rerank models; Ollama has no rerank API.
-    provider: Literal["bedrock"]
-    model: str
-    # None uses the AWS SDK defaults: AWS_REGION, then ~/.aws/config. AWS_PROFILE picks
-    # the credentials.
-    region: str | None = None
-
-
 class Retrieval(_Strict):
     top_k: int = Field(8, gt=0)
-    # Optional. Reorders the fused candidates before the top_k cut; without it the
-    # RRF order is kept.
-    reranker: RerankerRef | None = None
     # Passages each search gathers before fusion and the top_k cut.
     candidates: int = Field(50, gt=0)
 

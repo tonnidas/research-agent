@@ -22,15 +22,15 @@ models:
   embeddings:
     provider: ollama
     model: nomic-embed-text
+  reranker:
+    provider: bedrock
+    model: cohere.rerank-v3-5:0
+    params: {region_name: us-west-2}
 chunking:
   target_tokens: 400
   overlap_tokens: 50
 retrieval:
   top_k: 8
-  reranker:
-    provider: bedrock
-    model: cohere.rerank-v3-5:0
-    region: us-west-2
   candidates: 50
 metadata:
   enabled: true

@@ -1,6 +1,6 @@
 import pytest
 
-from research_agent.core.config import Config, RerankerRef
+from research_agent.core.config import Config, ModelRef
 from research_agent.core.db import ChunkHit
 from research_agent.core.models import ModelError
 from research_agent.retrieval import search
@@ -67,11 +67,13 @@ def test_rank_with_reranker_reorders_and_sets_scores():
 def test_reranker_from_config(monkeypatch):
     config = Config()
     assert Search.from_config(config).reranker is None
-    config.retrieval.reranker = RerankerRef(
-        provider="bedrock", model="cohere.rerank-v3-5:0", region="us-west-2"
+    config.models.reranker = ModelRef(
+        provider="bedrock", model="cohere.rerank-v3-5:0", params={"region_name": "us-west-2"}
     )
     rr = Search.from_config(config).reranker
     assert rr.id == "bedrock/cohere.rerank-v3-5:0"
-    assert rr._arn == "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
-    with pytest.raises(ModelError, match="only bedrock"):
-        search.Reranker("openai", "some-model", "us-west-2")
+    assert (
+        rr._bedrock.model_arn == "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
+    )
+    with pytest.raises(ModelError, match="use bedrock or fastembed"):
+        search.Reranker("openai", "some-model", {})

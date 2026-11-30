@@ -12,7 +12,7 @@ from neo4j.exceptions import AuthError, Neo4jError, ServiceUnavailable
 
 from .config import NEO4J_DATABASE, NEO4J_PASSWORD_ENV, NEO4J_USER, Config
 from .db import GraphStore, StoreError
-from .models import chat_model, embedder, model_id
+from .models import chat_model, embedder, model_id, reranker
 
 # Native vector indexes arrived in Neo4j 5.11.
 MIN_NEO4J_VERSION = (5, 11)
@@ -189,7 +189,12 @@ def check_models(config: Config) -> list[CheckResult]:
     failed = []
     for role, ref in config.models.roles().items():
         try:
-            embedder(config) if role == "embeddings" else chat_model(config, role)
+            if role == "embeddings":
+                embedder(config)
+            elif role == "reranker":
+                reranker(config)
+            else:
+                chat_model(config, role)
         except Exception as e:  # ModelError, or a provider's own error type
             failed.append(
                 _fail(
