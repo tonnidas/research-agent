@@ -4,15 +4,15 @@ import httpx
 import pytest
 from neo4j.exceptions import AuthError, ServiceUnavailable
 
-import research_agent.checks as checks
-from research_agent.checks import (
+import research_agent.core.checks as checks
+from research_agent.core.checks import (
     check_embedding_index,
     check_models,
     check_neo4j,
     check_ollama,
 )
-from research_agent.config import Config, ModelRef
-from research_agent.db import EmbeddingMeta, StoreError
+from research_agent.core.config import Config, ModelRef
+from research_agent.core.db import EmbeddingMeta, StoreError
 
 
 class FakeDriver:

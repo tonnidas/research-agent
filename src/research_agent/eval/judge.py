@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field
 
-from ..db import ChunkHit
+from ..core.db import ChunkHit
 from ..retrieval.evidence import CITATION_RE, format_evidence
 
 JUDGE_PROMPT = """You grade an answer to a question about research papers.

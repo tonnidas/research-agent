@@ -2,7 +2,7 @@ import pytest
 from conftest import FakeLLM
 
 from research_agent import answer
-from research_agent.db import ChunkHit
+from research_agent.core.db import ChunkHit
 from research_agent.retrieval.graph import Fact, GraphResult, render_facts
 from research_agent.retrieval.search import RRF_K, rrf
 

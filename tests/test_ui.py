@@ -7,8 +7,8 @@ from streamlit.testing.v1 import AppTest
 from test_api import LOCAL, services
 
 from research_agent.api.app import create_app
+from research_agent.core.workspace import Workspace
 from research_agent.ui.client import ApiClient, ApiError
-from research_agent.workspace import Workspace
 
 APP = str(Path(__file__).parents[1] / "src" / "research_agent" / "ui" / "streamlit_app.py")
 

@@ -1,8 +1,8 @@
 import pytest
 
-from research_agent.config import Config, RerankerRef
-from research_agent.db import ChunkHit
-from research_agent.models import ModelError
+from research_agent.core.config import Config, RerankerRef
+from research_agent.core.db import ChunkHit
+from research_agent.core.models import ModelError
 from research_agent.retrieval import search
 from research_agent.retrieval.search import Search
 

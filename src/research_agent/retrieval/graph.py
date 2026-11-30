@@ -16,7 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from neo4j.graph import Node, Path, Relationship
 from pydantic import BaseModel
 
-from ..db import ChunkHit, GraphStore, node_to_dict, path_to_dict, rel_to_dict
+from ..core.db import ChunkHit, GraphStore, node_to_dict, path_to_dict, rel_to_dict
 
 MAX_HOPS = 3
 PATH_LIMIT = 300

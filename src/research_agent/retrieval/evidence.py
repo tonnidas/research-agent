@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from ..db import ChunkHit
+from ..core.db import ChunkHit
 
 # Matches [3] and [1, 3].
 CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")

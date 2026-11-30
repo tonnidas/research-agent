@@ -2,7 +2,7 @@ import pytest
 from conftest import FakeLLM, FakeMessage
 
 from research_agent.answer import ask
-from research_agent.db import ChunkHit
+from research_agent.core.db import ChunkHit
 from research_agent.retrieval import adaptive as agent
 from research_agent.retrieval.adaptive import MAX_REPLANS
 from research_agent.retrieval.graph import Fact, GraphResult, Linked

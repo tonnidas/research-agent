@@ -1,8 +1,8 @@
 import pytest
 
-from research_agent.config import Config, ConfigError, ModelRef, load_config
-from research_agent.models import ModelError, chat_model
-from research_agent.workspace import REPO_ROOT, Workspace
+from research_agent.core.config import Config, ConfigError, ModelRef, load_config
+from research_agent.core.models import ModelError, chat_model
+from research_agent.core.workspace import REPO_ROOT, Workspace
 
 
 def test_missing_file_returns_defaults(tmp_path):

@@ -4,9 +4,9 @@ from typer.testing import CliRunner
 
 import research_agent.cli as cli
 import research_agent.ingest.run as run_module
-from research_agent.checks import CheckResult
 from research_agent.cli import app
-from research_agent.workspace import Workspace
+from research_agent.core.checks import CheckResult
+from research_agent.core.workspace import Workspace
 
 runner = CliRunner()
 

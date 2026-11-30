@@ -1,8 +1,8 @@
 from conftest import FakeLLM
 
 from research_agent.answer import NOT_SUPPORTED, ask
-from research_agent.db import EmbeddingMeta
-from research_agent.models import Embedder
+from research_agent.core.db import EmbeddingMeta
+from research_agent.core.models import Embedder
 from research_agent.retrieval.evidence import check_citations, format_evidence
 
 

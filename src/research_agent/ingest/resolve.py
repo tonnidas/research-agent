@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel
 
-from ..db import ENTITY_TYPES
+from ..core.db import ENTITY_TYPES
 from .extract import ChunkExtraction, Entity, Relation, entity_id
 
 # Bump when the rules or the decision prompt change.

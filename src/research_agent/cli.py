@@ -20,20 +20,20 @@ from rich.markup import escape
 from rich.table import Table
 
 from .api.app import Services, create_app
-from .checks import check_config, check_data, run_checks
-from .config import ConfigError, load_config
-from .db import GraphStore, StoreError
+from .core.checks import check_config, check_data, run_checks
+from .core.config import ConfigError, load_config
+from .core.db import GraphStore, StoreError
+from .core.models import ModelError, chat_model, embedder
+from .core.workspace import REPO_ROOT, Workspace, current_workspace
 from .eval.dataset import DatasetError
 from .eval.report import extraction_line, summary_lines
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .ingest.run import STAGES, BuildError, paper_statuses, section_kind_counts
 from .ingest.run import ingest as run_ingest
 from .mcp_server import build_server
-from .models import ModelError, chat_model, embedder
 from .retrieval.search import Search
 from .tools import open_corpus
 from .ui.client import API_HOST, API_PORT
-from .workspace import REPO_ROOT, Workspace, current_workspace
 
 app = typer.Typer(
     help="Agentic GraphRAG research assistant over the PDFs in data/corpus/.",

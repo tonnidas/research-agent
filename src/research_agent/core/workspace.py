@@ -12,7 +12,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = "data"
 # Created inside data/ when missing. data/ itself must exist (a preflight check), and
 # docker compose creates data/neo4j/ when it mounts it.

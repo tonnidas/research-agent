@@ -64,7 +64,7 @@ def sample_pdf(tmp_path) -> Path:
 import hashlib  # noqa: E402
 import math  # noqa: E402
 
-from research_agent.db import ChunkHit, EmbeddingMeta  # noqa: E402
+from research_agent.core.db import ChunkHit, EmbeddingMeta  # noqa: E402
 
 FAKE_DIM = 16
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from ..db import SIGNATURES
+from ..core.db import SIGNATURES
 from ..ingest.extract import entity_id
 from .dataset import DatasetError
 

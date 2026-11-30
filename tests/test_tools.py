@@ -2,7 +2,7 @@ import pytest
 from test_graph import GraphStoreFake
 
 from research_agent import tools
-from research_agent.db import ChunkHit
+from research_agent.core.db import ChunkHit
 from research_agent.retrieval.search import Search
 
 

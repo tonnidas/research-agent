@@ -7,9 +7,9 @@ from dataclasses import dataclass, replace
 
 import boto3
 
-from ..config import Config
-from ..db import ChunkHit, GraphStore
-from ..models import Embedder, ModelError
+from ..core.config import Config
+from ..core.db import ChunkHit, GraphStore
+from ..core.models import Embedder, ModelError
 
 # Standard RRF constant: damps the advantage of the very top ranks.
 RRF_K = 60

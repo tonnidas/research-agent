@@ -9,11 +9,11 @@ from fastapi.testclient import TestClient
 from research_agent import tools
 from research_agent.answer import AnswerResult, Citation
 from research_agent.api.app import Services, create_app
-from research_agent.checks import CheckResult
-from research_agent.config import Config
-from research_agent.db import ChunkHit
+from research_agent.core.checks import CheckResult
+from research_agent.core.config import Config
+from research_agent.core.db import ChunkHit
+from research_agent.core.workspace import Workspace
 from research_agent.ingest.run import BuildReport
-from research_agent.workspace import Workspace
 
 LOCAL = "http://127.0.0.1:8000"
 PDF = b"%PDF-1.4\n%fake\n"

@@ -11,7 +11,7 @@ from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field, ValidationError
 
-from ..db import PAPER, SIGNATURES
+from ..core.db import PAPER, SIGNATURES
 
 # Bump when the prompt or validation changes, so chunks are re-extracted.
 EXTRACT_VERSION = 1

@@ -11,9 +11,9 @@ import difflib
 import re
 from dataclasses import dataclass
 
-from .config import Config
-from .db import ChunkHit, GraphStore, to_jsonable
-from .models import Embedder, embedder
+from .core.config import Config
+from .core.db import ChunkHit, GraphStore, to_jsonable
+from .core.models import Embedder, embedder
 from .retrieval.evidence import pages
 from .retrieval.graph import graph_retrieve, norm, safe_cypher
 from .retrieval.search import Search

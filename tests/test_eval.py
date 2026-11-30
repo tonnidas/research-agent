@@ -4,12 +4,12 @@ import pytest
 from conftest import FakeLLM, FakeMessage
 from test_answer import loaded_store
 
-from research_agent.config import Config, ModelRef
+from research_agent.core.config import Config, ModelRef
+from research_agent.core.workspace import Workspace, write_json_atomic
 from research_agent.eval.dataset import DatasetError, Question, load_questions, resolve_gold
 from research_agent.eval.judge import _Verdict, judge_answer, split_sentences
 from research_agent.eval.metrics import mean, percentile, recall_at_k, reciprocal_rank
 from research_agent.eval.runner import run_eval, summarize
-from research_agent.workspace import Workspace, write_json_atomic
 
 
 def q(**kw):

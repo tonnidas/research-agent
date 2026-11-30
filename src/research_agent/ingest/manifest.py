@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from ..workspace import write_json_atomic
+from ..core.workspace import write_json_atomic
 
 MANIFEST_VERSION = 1
 
