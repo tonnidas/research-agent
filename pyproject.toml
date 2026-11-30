@@ -19,9 +19,8 @@ dependencies = [
     "pymupdf>=1.24",
     "langchain>=1.0",
     # Imported at startup (all imports are at the top of each module): the Bedrock
-    # reranker and models, and the LightRAG baseline.
+    # models and reranker.
     "langchain-aws>=1.0",
-    "lightrag-hku>=1.5.8",
     "langchain-core>=1.0",
     "langchain-ollama>=1.0",
     "langgraph>=1.0",

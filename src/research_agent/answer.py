@@ -175,14 +175,6 @@ def _pipeline(question, store, emb, top_k, search, agent_llm) -> Retrieved:
     return Retrieved(p.hits, p.facts, p.paths, p.retrieval, agent)
 
 
-def _lightrag(question, store, top_k, lightrag) -> Retrieved:
-    # lightrag is a retrieval.lightrag.LightRAGIndex.
-    if lightrag is None:
-        raise ValueError("the lightrag strategy needs the LightRAG index")
-    hits, retrieval = lightrag.retrieve(store, question, top_k)
-    return Retrieved(hits, retrieval=retrieval)
-
-
 def ask(
     question: str,
     *,
@@ -194,7 +186,6 @@ def ask(
     strategy: str = "vector",
     agent_llm: BaseChatModel | None = None,
     search: Search | None = None,
-    lightrag=None,
 ) -> AnswerResult:
     """Retrieve with the given strategy, then the same answer and citation check for all.
 
@@ -210,8 +201,6 @@ def ask(
         r = _graph(question, store, emb, top_k, search, agent_llm, strategy == "hybrid")
     elif strategy == "agent_pipeline":
         r = _pipeline(question, store, emb, top_k, search, agent_llm)
-    elif strategy == "lightrag":
-        r = _lightrag(question, store, top_k, lightrag)
     else:
         raise ValueError(f"unknown strategy {strategy!r}")
     t1 = time.perf_counter()

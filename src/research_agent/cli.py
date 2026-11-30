@@ -39,7 +39,6 @@ from .ingest.run import (
 )
 from .mcp_server import build_server
 from .models import ModelError, chat_model, embedder
-from .retrieval.lightrag import LightRAGIndex, index_dir
 from .retrieval.search import Search
 from .ui.client import API_ENV
 from .workspace import REPO_ROOT, Workspace, current_workspace
@@ -80,12 +79,6 @@ def init(
         help=f"Rerun one stage and the ones after it: {', '.join(STAGES + CORPUS_STAGES)}.",
     ),
     limit: int | None = typer.Option(None, "--limit", min=1, help="Process only the first N."),
-    lightrag: bool = typer.Option(
-        False,
-        "--lightrag",
-        help="Also index the chunks into the LightRAG baseline for eval "
-        "(about two extractor LLM calls per chunk).",
-    ),
 ) -> None:
     """Build the graph and index for data/corpus/ (data/ must exist)."""
     ws = current_workspace()
@@ -117,26 +110,6 @@ def init(
     _print_build_report(report)
     if report.failed:
         raise typer.Exit(code=1)
-    if lightrag:
-        _build_lightrag(ws, config)
-
-
-def _build_lightrag(ws: Workspace, config) -> None:
-    """Index every chunk LightRAG does not have yet into data/lightrag/. Resumable."""
-    try:
-        index = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
-    except ModelError as e:
-        console.print(f"[red]LightRAG: {e}[/red]")
-        raise typer.Exit(code=1) from e
-    try:
-        console.print(f"LightRAG: indexing {len(index.chunks())} chunks into {index_dir(ws)}...")
-        report = index.build()
-    finally:
-        index.close()
-    console.print(
-        f"LightRAG done in {report['seconds']} s: {report['calls']} LLM calls, "
-        f"{report['input_tokens']} input and {report['output_tokens']} output tokens."
-    )
 
 
 @app.command()
@@ -295,15 +268,7 @@ def eval_cmd(
     config = _load_workspace_config(ws)
     _preflight(ws, config)
     questions_path = questions or ws.data_dir / "eval" / "questions.jsonl"
-    lightrag = None
     try:
-        if "lightrag" in chosen:
-            lightrag = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
-            if not lightrag.is_built():
-                console.print(
-                    "No LightRAG index yet. Run `python research_agent.py init --lightrag`."
-                )
-                raise typer.Exit(code=1)
         with GraphStore.connect(config) as store:
             if store.embedding_meta() is None:
                 console.print("No embeddings yet. Run init first.")
@@ -323,7 +288,6 @@ def eval_cmd(
                     if {"graph", "hybrid", "agent_pipeline"} & set(chosen)
                     else None,
                     search=None if extraction_only else Search.from_config(config),
-                    lightrag=lightrag,
                     on_progress=lambda i, n, label: spinner.update(f"[{i}/{n}] {label}"),
                     extraction_only=extraction_only,
                     resume=ws.data_dir / "eval" / "runs" / resume if resume else None,
@@ -331,9 +295,6 @@ def eval_cmd(
     except (StoreError, ModelError, DatasetError, ValueError) as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=1) from e
-    finally:
-        if lightrag is not None:
-            lightrag.close()
 
     table = Table(show_header=True, header_style="bold")
     for col in (

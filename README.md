@@ -23,7 +23,7 @@ research_agent/
 ├── src/research_agent/
 │   ├── cli.py             # every command
 │   ├── ingest/            # parse, chunk, embed, metadata, extract, resolve
-│   ├── retrieval/         # passage search, graph retrieval, fusion, agent_pipeline, LightRAG
+│   ├── retrieval/         # passage search, graph retrieval, fusion, agent_pipeline
 │   ├── answer.py          # answer generation and citation checks
 │   ├── agent_tools.py     # chat agent: search_papers plus the MCP tools
 │   ├── chat.py            # chat history (data/chat.json)
@@ -38,7 +38,6 @@ research_agent/
     ├── cache/             # parsed text, chunks, metadata, extractions
     ├── neo4j/             # database files
     ├── eval/              # questions, gold edges, runs
-    ├── lightrag/          # LightRAG baseline index (init --lightrag)
     └── chat.json          # the chat history (web UI)
 ```
 
@@ -89,7 +88,7 @@ python research_agent.py serve                 # API and web UI: http://127.0.0.
 
 | Command | What it does |
 |---|---|
-| `init` | Run or resume the ingest of `data/corpus/`; `--lightrag` also builds the LightRAG baseline for eval. |
+| `init` | Run or resume the ingest of `data/corpus/`. |
 | `sync` | Apply added, changed, or removed PDFs. |
 | `status` | Per-paper build status and counts. |
 | `eval` | Run the benchmark in `data/eval/` and write a report. |
@@ -213,7 +212,6 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
    - It merges duplicate names: rules first (variants, abbreviations), then embedding similarity confirmed by an LLM call. Decisions are cached in `data/cache/resolution.json`.
    - It writes entity nodes and relationship edges to Neo4j. Each edge stores `source_chunk_ids`, the passages that state it.
 10. It prints a table of stages run or skipped, plus the graph counts.
-11. **LightRAG** (optional, `init --lightrag`): it indexes every chunk LightRAG does not have yet into `data/lightrag/`, for `eval --strategies lightrag`. LightRAG extracts its own entity graph with the extractor model, about two LLM calls per chunk (`MAX_GLEANING=0` halves that), and a rerun continues where it stopped.
 
 ### Sync
 
@@ -224,7 +222,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
 
 ### Strategies (eval)
 
-`eval` compares five strategies on the same questions: `vector`, `graph`, `hybrid`, `agent_pipeline`, and `lightrag`. Each runs the steps below. The chat agent's `search_papers` tool runs the `agent_pipeline` strategy (Chat step 2).
+`eval` compares four strategies on the same questions: `vector`, `graph`, `hybrid`, and `agent_pipeline`. Each runs the steps below. The chat agent's `search_papers` tool runs the `agent_pipeline` strategy (Chat step 2).
 
 1. **Retrieve,** depending on the strategy:
    - **Passage search** (used by `vector`, `hybrid`, and `agent_pipeline`):
@@ -242,7 +240,6 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
      - `graph`: graph search.
      - `hybrid`: both, merged by RRF.
      - `agent_pipeline`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice); either way the answer step gets the best passages and may reply `NOT_SUPPORTED`.
-     - `lightrag`: the LightRAG baseline (HKUDS `lightrag-hku`), indexed by Init step 11. Each of our chunks is one LightRAG document, so its results map back to our chunks. It retrieves in LightRAG's `mix` mode (its graph plus vector search, no reranking); steps 2 and 3 are the same as for the other strategies.
    - **Rerank:** Cohere Rerank 3.5 on Bedrock scores the question against up to 50 candidates and keeps the top 8.
 2. **Answer:** one LLM call (answer model: Claude Sonnet 5.5) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
 3. **Check:** the app removes citations outside the 8 passages and labels such as `[Graph facts]`, warns about uncited sentences, and maps each [n] to its paper, section, pages, and chunk ID.
@@ -270,7 +267,7 @@ Runs at the start of `init`, `sync`, `eval`, `serve`, and `mcp` (not `status`), 
 
 ### Eval
 
-1. The user runs `eval`, optionally with `--strategies`, `--sample`, or `--resume <run-id>`. `--strategies lightrag` needs `init --lightrag` first.
+1. The user runs `eval`, optionally with `--strategies`, `--sample`, or `--resume <run-id>`.
 2. For each question in `data/eval/questions.jsonl` and each strategy, the app runs Strategies steps 1 to 3. The chat agent is not evaluated; on standalone questions its `search_papers` runs `agent_pipeline`.
 3. **Scoring:**
    - It matches each gold quote to `Chunk` IDs and computes R@5 and MRR on the retrieved passages.
