@@ -6,8 +6,9 @@ from conftest import FakeEmbedder, FakeOpenAlex, FakeStore, make_pdf, paper_page
 import research_agent.ingest.run as run_module
 from research_agent.config import Config, ModelRef
 from research_agent.db import EmbeddingMeta, StoreError
+from research_agent.ingest.manifest import Manifest, cache_name
 from research_agent.ingest.run import BuildError, ingest, paper_statuses
-from research_agent.workspace import Manifest, Workspace, cache_name
+from research_agent.workspace import Workspace
 
 ALL = {"parse": 2, "chunk": 2, "embed": 2, "metadata": 2, "extract": 2}
 NONE = {"parse": 0, "chunk": 0, "embed": 0, "metadata": 0, "extract": 0}

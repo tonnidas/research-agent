@@ -11,9 +11,10 @@ from pathlib import Path
 from ..config import Config
 from ..db import EmbeddingMeta, GraphStore, StoreError
 from ..models import Embedder, ModelError, chat_model, embedder, model_id
-from ..workspace import Manifest, Workspace, cache_name, file_sha256, write_json_atomic
+from ..workspace import Workspace, write_json_atomic
 from .chunk import CHUNKER_VERSION, chunk_paper
 from .extract import EXTRACT_VERSION, ChunkExtraction, extract_chunk
+from .manifest import Manifest, cache_name, file_sha256
 from .metadata import (
     METADATA_VERSION,
     OpenAlexClient,
