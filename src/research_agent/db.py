@@ -462,7 +462,8 @@ class GraphStore:
         rows = []
         for label in ENTITY_TYPES:
             records = self._run(
-                f"MATCH (e:{label}) RETURN e.id AS id, e.name AS name, e.aliases AS aliases"
+                f"MATCH (e:{label}) "
+                "RETURN e.id AS id, e.name AS name, coalesce(e.aliases, []) AS aliases"
             )
             rows += [{"label": label, **dict(r)} for r in records]
         return rows

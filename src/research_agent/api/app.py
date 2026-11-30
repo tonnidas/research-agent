@@ -35,23 +35,7 @@ from ..models import ModelError, chat_model, embedder, model_id
 from ..retrieval.search import Search
 from ..workspace import Workspace
 from .jobs import JobBusy, Jobs
-from .schemas import (
-    ArchiveOut,
-    ChatHistoryOut,
-    ChatRequest,
-    ChatTurnOut,
-    CheckOut,
-    DocumentOut,
-    EntityOut,
-    EntitySearchOut,
-    EvalRunOut,
-    EvalRunSummary,
-    HealthOut,
-    JobOut,
-    NeighborhoodOut,
-    PaperOut,
-    StatusOut,
-)
+from .schemas import ChatRequest, JobOut
 
 try:  # Bedrock errors, such as an expired AWS token
     from botocore.exceptions import BotoCoreError, ClientError
@@ -154,18 +138,21 @@ def create_app(services: Services) -> FastAPI:
         except StoreError as e:
             raise HTTPException(503, str(e)) from e
 
-    @app.get("/health", response_model=HealthOut)
-    def health() -> HealthOut:
-        checks = [CheckOut(**asdict(c)) for c in s.checks(s.config)]
-        return HealthOut(ok=all(c.status != "fail" for c in checks), checks=checks)
+    @app.get("/health")
+    def health() -> dict:
+        checks = s.checks(s.config)
+        return {
+            "ok": all(c.status != "fail" for c in checks),
+            "checks": [asdict(c) for c in checks],
+        }
 
-    @app.get("/status", response_model=StatusOut)
-    def status() -> StatusOut:
-        papers = [PaperOut(**asdict(p)) for p in paper_statuses(s.ws, s.config)]
-        return StatusOut(papers=papers, graph=store().graph_counts())
+    @app.get("/status")
+    def status() -> dict:
+        papers = [asdict(p) for p in paper_statuses(s.ws, s.config)]
+        return {"papers": papers, "graph": store().graph_counts()}
 
-    @app.post("/documents", response_model=DocumentOut, status_code=201)
-    async def upload(file: Annotated[UploadFile, File()], replace: bool = False) -> DocumentOut:
+    @app.post("/documents", status_code=201)
+    async def upload(file: Annotated[UploadFile, File()], replace: bool = False) -> dict:
         name = Path(file.filename or "").name
         if not PDF_NAME.match(name):
             raise HTTPException(
@@ -184,9 +171,9 @@ def create_app(services: Services) -> FastAPI:
         tmp = target.with_name(f".{name}.upload")
         tmp.write_bytes(data)
         os.replace(tmp, target)
-        return DocumentOut(file=s.ws.rel(target), bytes=len(data), replaced=existed)
+        return {"file": s.ws.rel(target), "bytes": len(data), "replaced": existed}
 
-    @app.post("/ingest", response_model=JobOut, status_code=202)
+    @app.post("/ingest", status_code=202)
     def ingest() -> JobOut:
         def run(on_file):
             return s.ingest(s.ws, s.config, on_file=on_file)
@@ -196,20 +183,20 @@ def create_app(services: Services) -> FastAPI:
         except JobBusy as e:
             raise HTTPException(409, str(e)) from e
 
-    @app.get("/jobs/{job_id}", response_model=JobOut)
+    @app.get("/jobs/{job_id}")
     def job(job_id: str) -> JobOut:
         found = s.jobs.get(job_id)
         if found is None:
             raise HTTPException(404, "no such job")
         return found
 
-    @app.get("/chat", response_model=ChatHistoryOut)
-    def chat_history() -> ChatHistoryOut:
+    @app.get("/chat")
+    def chat_history() -> dict:
         """The shared chat history (data/chat.json), oldest turn first."""
-        return ChatHistoryOut(turns=s.history.turns())
+        return {"turns": s.history.turns()}
 
-    @app.post("/chat", response_model=ChatTurnOut)
-    def chat(body: ChatRequest) -> ChatTurnOut:
+    @app.post("/chat")
+    def chat(body: ChatRequest) -> dict:
         """One chat turn with agent_tools, appended to the shared history."""
         try:
             with s.agent_lock:
@@ -217,39 +204,29 @@ def create_app(services: Services) -> FastAPI:
                 turn = s.history.append(body.message, result)
         except (StoreError, ModelError, *PROVIDER_ERRORS) as e:
             raise HTTPException(503, f"{type(e).__name__}: {e}") from e
-        return ChatTurnOut(**turn)
+        return turn
 
-    @app.post("/chat/archive", response_model=ArchiveOut)
-    def chat_archive() -> ArchiveOut:
+    @app.post("/chat/archive")
+    def chat_archive() -> dict:
         """Move the history to data/chat_archive_<time>.json; the chat starts empty."""
         with s.agent_lock:
             path = s.history.archive()
-        return ArchiveOut(archived=s.ws.rel(path) if path else None)
+        return {"archived": s.ws.rel(path) if path else None}
 
     def corpus() -> tools.Corpus:
         # The lookup tools read only the store; search and embeddings are not needed.
         return tools.Corpus(store(), None, None)
 
-    @app.get("/entities/search", response_model=EntitySearchOut)
-    def entity_search(q: str = Query(min_length=1, max_length=200)) -> EntitySearchOut:
-        found = tools.find_entity(corpus(), q)
+    @app.get("/entities/search")
+    def entity_search(q: str = Query(min_length=1, max_length=200)) -> dict:
+        return tools.find_entity(corpus(), q)
 
-        def out(r):
-            return EntityOut(
-                label=r["label"], id=r["id"], name=r["name"], aliases=r.get("aliases") or []
-            )
-
-        match = found["match"]
-        return EntitySearchOut(
-            match=out(match) if match else None, others=[out(r) for r in found["others"]]
-        )
-
-    @app.get("/entities/{entity_id}/neighborhood", response_model=NeighborhoodOut)
+    @app.get("/entities/{entity_id}/neighborhood")
     def entity_neighborhood(
         entity_id: str, label: str = Query(...), hops: int = Query(1, ge=1, le=3)
-    ) -> NeighborhoodOut:
+    ) -> dict:
         try:
-            return NeighborhoodOut(**tools.get_neighborhood(corpus(), entity_id, label, hops))
+            return tools.get_neighborhood(corpus(), entity_id, label, hops)
         except ValueError as e:
             raise HTTPException(404, str(e)) from e
 
@@ -263,24 +240,24 @@ def create_app(services: Services) -> FastAPI:
 
     runs_dir = s.ws.data_dir / "eval" / "runs"
 
-    @app.get("/eval/runs", response_model=list[EvalRunSummary])
-    def eval_runs() -> list[EvalRunSummary]:
+    @app.get("/eval/runs")
+    def eval_runs() -> list[dict]:
         out = []
         for d in sorted(runs_dir.glob("*/summary.json"), reverse=True):
             meta = json.loads(d.read_text()).get("meta", {})
             out.append(
-                EvalRunSummary(
-                    id=d.parent.name,
-                    started_at=meta.get("started_at"),
-                    questions=meta.get("questions"),
-                    strategies=meta.get("strategies", []),
-                    models=meta.get("models", {}),
-                )
+                {
+                    "id": d.parent.name,
+                    "started_at": meta.get("started_at"),
+                    "questions": meta.get("questions"),
+                    "strategies": meta.get("strategies", []),
+                    "models": meta.get("models", {}),
+                }
             )
         return out
 
-    @app.get("/eval/runs/{run_id}", response_model=EvalRunOut)
-    def eval_run(run_id: str) -> EvalRunOut:
+    @app.get("/eval/runs/{run_id}")
+    def eval_run(run_id: str) -> dict:
         if not RUN_ID.match(run_id) or not (runs_dir / run_id / "summary.json").exists():
             raise HTTPException(404, "no such run")
         d = runs_dir / run_id
@@ -292,15 +269,15 @@ def create_app(services: Services) -> FastAPI:
             else []
         )
         report = d / "report.md"
-        return EvalRunOut(
-            id=run_id,
-            meta=summary.get("meta", {}),
-            summary=summary.get("summary", {}),
-            extraction=summary.get("extraction"),
-            warnings=summary.get("warnings", []),
-            results=results,
-            report_md=report.read_text() if report.exists() else "",
-        )
+        return {
+            "id": run_id,
+            "meta": summary.get("meta", {}),
+            "summary": summary.get("summary", {}),
+            "extraction": summary.get("extraction"),
+            "warnings": summary.get("warnings", []),
+            "results": results,
+            "report_md": report.read_text() if report.exists() else "",
+        }
 
     @app.exception_handler(BuildError)
     async def build_error(_, exc: BuildError):
