@@ -6,7 +6,6 @@ from fastmcp.exceptions import ToolError
 from test_tools import Emb, Store
 
 from research_agent import tools
-from research_agent.config import Config
 from research_agent.mcp_server import build_server
 from research_agent.retrieval.search import Search
 
@@ -25,7 +24,7 @@ TOOLS = {
 
 @pytest.fixture
 def server():
-    return build_server(Config(), tools.Corpus(Store(), Emb(), Search()))
+    return build_server(tools.Corpus(Store(), Emb(), Search()))
 
 
 def call(server, tool, **args):

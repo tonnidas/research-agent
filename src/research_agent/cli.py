@@ -31,6 +31,7 @@ from .ingest.run import ingest as run_ingest
 from .mcp_server import build_server
 from .models import ModelError, chat_model, embedder
 from .retrieval.search import Search
+from .tools import open_corpus
 from .ui.client import API_ENV
 from .workspace import REPO_ROOT, Workspace, current_workspace
 
@@ -316,7 +317,7 @@ def mcp() -> None:
     _preflight(ws, config, stderr=True)
     err.print(f"research_agent MCP server on stdio ({len(ws.corpus_files())} papers)")
     sys.stdout.flush()
-    build_server(config).run(transport="stdio", show_banner=False)
+    build_server(open_corpus(config)).run(transport="stdio", show_banner=False)
 
 
 @app.command()

@@ -36,6 +36,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import BaseModel, Field
 
+from . import tools
 from .answer import NOT_SUPPORTED, REFUSED_REPLY, AnswerResult, Citation, ask
 from .config import Config
 from .db import ChunkHit
@@ -428,20 +429,19 @@ async def finalize(
 
 class SyncAgent:
     """The chat agent behind plain function calls, for the API. It runs the MCP server in
-    this process (corpus lets tests pass fakes); research backs search_papers (see
-    make_research). Keeps one event loop and one MCP connection open for its lifetime."""
+    this process over corpus; research backs search_papers (see make_research). Keeps one
+    event loop and one MCP connection open for its lifetime."""
 
     def __init__(
         self,
-        config: Config,
         llm: BaseChatModel,
         llm_id: str,
+        corpus: tools.Corpus,
         *,
-        corpus=None,
         research: Callable[[str], AnswerResult] | None = None,
     ):
         self._loop = asyncio.new_event_loop()
-        self._client = Client(build_server(config, corpus))
+        self._client = Client(build_server(corpus))
         self._loop.run_until_complete(self._client.__aenter__())
         self.agent = ToolAgent(llm, llm_id, self._client, research)
         self._loop.run_until_complete(self.agent.start())
@@ -470,7 +470,7 @@ def new_thread() -> str:
     return uuid.uuid4().hex
 
 
-def make_research(config: Config, store, emb, search) -> Callable[[str], AnswerResult]:
+def make_research(config: Config, corpus: tools.Corpus) -> Callable[[str], AnswerResult]:
     """search_papers: the adaptive strategy (retrieval, then the answer step)."""
     answer_llm = chat_model(config, "answer")
     agent_llm = chat_model(config, "agent")
@@ -478,14 +478,14 @@ def make_research(config: Config, store, emb, search) -> Callable[[str], AnswerR
     def research(question: str) -> AnswerResult:
         return ask(
             question,
-            store=store,
-            emb=emb,
+            store=corpus.store,
+            emb=corpus.emb,
             llm=answer_llm,
             llm_id=model_id(config.models.answer),
             top_k=config.retrieval.top_k,
             strategy="adaptive",
             agent_llm=agent_llm,
-            search=search,
+            search=corpus.search,
         )
 
     return research

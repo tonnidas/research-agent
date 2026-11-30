@@ -6,6 +6,7 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
+from research_agent import tools
 from research_agent.answer import AnswerResult, Citation
 from research_agent.api.app import Services, create_app
 from research_agent.checks import CheckResult
@@ -78,7 +79,7 @@ def ws(tmp_path):
 
 def services(ws, **kw):
     defaults = dict(
-        store=Store(),
+        corpus=tools.Corpus(Store(), None, None),
         agent=Agent(),
         checks=lambda c: [CheckResult("Neo4j", "ok", "fake")],
         ingest=lambda ws, config, on_file: BuildReport(files=0),

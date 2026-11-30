@@ -10,10 +10,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .config import Config
 from .db import ChunkHit, GraphStore, to_jsonable
 from .explore import find_entity as _find_entity
 from .explore import neighborhood
-from .models import Embedder
+from .models import Embedder, embedder
 from .retrieval.evidence import pages
 from .retrieval.graph import graph_retrieve, safe_cypher
 from .retrieval.search import Search
@@ -50,6 +51,10 @@ class Corpus:
     store: GraphStore
     emb: Embedder
     search: Search
+
+
+def open_corpus(config: Config) -> Corpus:
+    return Corpus(GraphStore.connect(config), embedder(config), Search.from_config(config))
 
 
 def passage(h: ChunkHit) -> dict:

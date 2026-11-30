@@ -6,7 +6,6 @@ import research_agent.agent_tools as at
 from research_agent import tools
 from research_agent.agent_tools import FORCE_ANSWER, MAX_TOOL_CALLS, SEARCH_PAPERS, SyncAgent
 from research_agent.answer import AnswerResult, Citation
-from research_agent.config import Config
 from research_agent.retrieval.search import Search
 
 
@@ -38,7 +37,7 @@ def make_agent():
     def make(*replies, research=None):
         llm = ScriptedChat(*replies)
         corpus = tools.Corpus(Store(), Emb(), Search())
-        agent = SyncAgent(Config(), llm, "fake/llm", corpus=corpus, research=research)
+        agent = SyncAgent(llm, "fake/llm", corpus, research=research)
         opened.append(agent)
         return agent, llm
 

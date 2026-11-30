@@ -28,11 +28,10 @@ from ..agent_tools import SyncAgent, make_research
 from ..chat import ChatHistory
 from ..checks import run_checks
 from ..config import Config
-from ..db import GraphStore, StoreError
+from ..db import StoreError
 from ..ingest.run import BuildError, paper_statuses
 from ..ingest.run import ingest as run_ingest
-from ..models import ModelError, chat_model, embedder, model_id
-from ..retrieval.search import Search
+from ..models import ModelError, chat_model, model_id
 from ..workspace import Workspace
 from .jobs import JobBusy, JobOut, Jobs
 
@@ -56,7 +55,8 @@ class Services:
 
     ws: Workspace
     config: Config
-    store: GraphStore | None = None
+    # Store, embedder, and search, shared by every route and the chat agent.
+    corpus: tools.Corpus | None = None
     # The chat agent (agent_tools.SyncAgent): anything with ask(message, history).
     agent: object | None = None
     # The shared chat history; None means data/chat.json.
@@ -71,25 +71,20 @@ class Services:
         if self.history is None:
             self.history = ChatHistory(self.ws.chat_path)
 
-    def get_store(self) -> GraphStore:
-        if self.store is None:
-            self.store = GraphStore.connect(self.config)
-        return self.store
+    def get_corpus(self) -> tools.Corpus:
+        if self.corpus is None:
+            self.corpus = tools.open_corpus(self.config)
+        return self.corpus
 
     def get_agent(self):
         """agent_tools with the MCP server in this process."""
         if self.agent is None:
-            research = make_research(
-                self.config,
-                self.get_store(),
-                embedder(self.config),
-                Search.from_config(self.config),
-            )
+            corpus = self.get_corpus()
             self.agent = SyncAgent(
-                self.config,
                 chat_model(self.config, "agent"),
                 model_id(self.config.models.agent),
-                research=research,
+                corpus,
+                research=make_research(self.config, corpus),
             )
         return self.agent
 
@@ -108,10 +103,10 @@ def create_app(services: Services) -> FastAPI:
     app = FastAPI(title="research_agent", version="0.1", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
 
-    def store() -> GraphStore:
+    def corpus() -> tools.Corpus:
         try:
-            return s.get_store()
-        except StoreError as e:
+            return s.get_corpus()
+        except (StoreError, ModelError) as e:
             raise HTTPException(503, str(e)) from e
 
     @app.get("/health")
@@ -125,7 +120,7 @@ def create_app(services: Services) -> FastAPI:
     @app.get("/status")
     def status() -> dict:
         papers = [asdict(p) for p in paper_statuses(s.ws, s.config)]
-        return {"papers": papers, "graph": store().graph_counts()}
+        return {"papers": papers, "graph": corpus().store.graph_counts()}
 
     @app.post("/documents", status_code=201)
     async def upload(file: Annotated[UploadFile, File()], replace: bool = False) -> dict:
@@ -188,10 +183,6 @@ def create_app(services: Services) -> FastAPI:
         with s.agent_lock:
             path = s.history.archive()
         return {"archived": s.ws.rel(path) if path else None}
-
-    def corpus() -> tools.Corpus:
-        # The lookup tools read only the store; search and embeddings are not needed.
-        return tools.Corpus(store(), None, None)
 
     @app.get("/entities/search")
     def entity_search(q: str = Query(min_length=1, max_length=200)) -> dict:
