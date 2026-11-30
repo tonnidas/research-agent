@@ -1,8 +1,5 @@
 neo4j:
   uri: bolt://127.0.0.1:7687
-  user: neo4j
-  password_env: NEO4J_PASSWORD
-  database: neo4j
 # Each model role names a LangChain provider (init_chat_model / init_embeddings), a
 # model, and params for that provider's model class.
 models:

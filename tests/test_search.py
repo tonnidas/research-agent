@@ -4,7 +4,7 @@ from research_agent.config import Config, RerankerRef
 from research_agent.db import ChunkHit
 from research_agent.models import ModelError
 from research_agent.retrieval import search
-from research_agent.retrieval.search import Search, make_reranker
+from research_agent.retrieval.search import Search
 
 
 def hit(cid, text=None):
@@ -66,12 +66,12 @@ def test_rank_with_reranker_reorders_and_sets_scores():
 
 def test_reranker_from_config(monkeypatch):
     config = Config()
-    assert make_reranker(config) is None
+    assert Search.from_config(config).reranker is None
     config.retrieval.reranker = RerankerRef(
         provider="bedrock", model="cohere.rerank-v3-5:0", region="us-west-2"
     )
-    rr = make_reranker(config)
+    rr = Search.from_config(config).reranker
     assert rr.id == "bedrock/cohere.rerank-v3-5:0"
     assert rr._arn == "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
     with pytest.raises(ModelError, match="only bedrock"):
-        search.Reranker("openai", "some-model", "us-west-2", None)
+        search.Reranker("openai", "some-model", "us-west-2")

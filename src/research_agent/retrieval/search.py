@@ -41,11 +41,11 @@ class Reranker:
     """Scores passages against a query. Only Bedrock (Cohere Rerank) is supported: chat
     providers such as OpenAI, Anthropic, Groq, and Ollama have no rerank API."""
 
-    def __init__(self, provider: str, model: str, region: str | None, profile: str | None):
+    def __init__(self, provider: str, model: str, region: str | None):
         if provider != "bedrock":
             raise ModelError(f"unsupported reranker provider {provider!r}; only bedrock")
 
-        session = boto3.Session(profile_name=profile, region_name=region)
+        session = boto3.Session(region_name=region)
         self._client = session.client("bedrock-agent-runtime")
         region = session.region_name
         if not region:
@@ -77,13 +77,6 @@ class Reranker:
         return out
 
 
-def make_reranker(config: Config) -> Reranker | None:
-    ref = config.retrieval.reranker
-    if ref is None:
-        return None
-    return Reranker(ref.provider, ref.model, ref.region, ref.profile)
-
-
 @dataclass
 class Search:
     """How passages are found and ordered; built once from config."""
@@ -94,7 +87,9 @@ class Search:
     @classmethod
     def from_config(cls, config: Config) -> Search:
         r = config.retrieval
-        return cls(make_reranker(config), r.candidates)
+        ref = r.reranker
+        reranker = Reranker(ref.provider, ref.model, ref.region) if ref else None
+        return cls(reranker, r.candidates)
 
     def passages(self, store: GraphStore, emb: Embedder, query: str, k: int) -> list[ChunkHit]:
         """Top k passages by vector search merged with keyword (BM25) search."""

@@ -163,7 +163,7 @@ What happens, step by step, for each command. Paths are relative to the repo roo
      - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
    - **Retrieval:** `top_k` (passages sent to the answer model), `reranker` (a Bedrock rerank model with its `region`, or remove it), and `candidates` (passages each search gathers before fusion, reranking, and the `top_k` cut; the same with or without a reranker).
    - **Build:** `chunking` (passage size and overlap), `extraction` (on or off, and which section kinds), `resolution` (on or off, similarity threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
-   - **Neo4j:** `uri`, `user`, `database`, and `password_env` (the `.env` variable that holds the password).
+   - **Neo4j:** `uri`. The user (`neo4j`), the password variable (`NEO4J_PASSWORD` in `.env`), and the database (`neo4j`) are fixed by `docker-compose.yml`.
 
    Changing a chat model keeps all existing work: only new LLM calls use it.
 3. The user pulls the Ollama models the config uses, for example `ollama pull nomic-embed-text`.

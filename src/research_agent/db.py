@@ -10,7 +10,7 @@ from neo4j import READ_ACCESS, Driver, GraphDatabase, unit_of_work
 from neo4j.exceptions import AuthError, ServiceUnavailable
 from neo4j.graph import Node, Path, Relationship
 
-from .config import Config
+from .config import NEO4J_DATABASE, NEO4J_PASSWORD_ENV, NEO4J_USER, Config
 from .ingest.extract import ENTITY_TYPES, PAPER, SIGNATURES
 
 VECTOR_INDEX = "chunk_embedding"
@@ -63,13 +63,13 @@ class GraphStore:
 
     @classmethod
     def connect(cls, config: Config) -> GraphStore:
-        s = config.neo4j
-        password = os.environ.get(s.password_env)
+        uri = config.neo4j.uri
+        password = os.environ.get(NEO4J_PASSWORD_ENV)
         if not password:
-            raise StoreError(f"{s.password_env} is not set; add it to .env in the repo root")
+            raise StoreError(f"{NEO4J_PASSWORD_ENV} is not set; add it to .env in the repo root")
         driver = GraphDatabase.driver(
-            s.uri,
-            auth=(s.user, password),
+            uri,
+            auth=(NEO4J_USER, password),
             connection_timeout=5,
             # Schema-discovery warnings (unknown label on first run) are noise here.
             notifications_min_severity="OFF",
@@ -79,9 +79,9 @@ class GraphStore:
         except (ServiceUnavailable, AuthError) as e:
             driver.close()
             raise StoreError(
-                f"cannot connect to Neo4j at {s.uri}: {e}; start it with docker compose up -d"
+                f"cannot connect to Neo4j at {uri}: {e}; start it with docker compose up -d"
             ) from e
-        return cls(driver, s.database)
+        return cls(driver, NEO4J_DATABASE)
 
     def close(self) -> None:
         self._driver.close()

@@ -44,11 +44,14 @@ class Models(_Strict):
         return {name: getattr(self, name) for name in type(self).model_fields}
 
 
+# Fixed by docker-compose.yml (NEO4J_AUTH=neo4j/${NEO4J_PASSWORD}); Community has one database.
+NEO4J_USER = "neo4j"
+NEO4J_PASSWORD_ENV = "NEO4J_PASSWORD"
+NEO4J_DATABASE = "neo4j"
+
+
 class Neo4jSettings(_Strict):
     uri: str = "bolt://127.0.0.1:7687"
-    user: str = "neo4j"
-    password_env: str = "NEO4J_PASSWORD"
-    database: str = "neo4j"
 
 
 class Chunking(_Strict):
@@ -107,9 +110,9 @@ class RerankerRef(_Strict):
     # Bedrock hosts the rerank models; Ollama has no rerank API.
     provider: Literal["bedrock"]
     model: str
-    # None uses the AWS SDK defaults: AWS_REGION / AWS_PROFILE, then ~/.aws/config.
+    # None uses the AWS SDK defaults: AWS_REGION, then ~/.aws/config. AWS_PROFILE picks
+    # the credentials.
     region: str | None = None
-    profile: str | None = None
 
 
 class Retrieval(_Strict):

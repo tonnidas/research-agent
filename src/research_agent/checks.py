@@ -10,7 +10,7 @@ import httpx
 from neo4j import GraphDatabase
 from neo4j.exceptions import AuthError, Neo4jError, ServiceUnavailable
 
-from .config import Config
+from .config import NEO4J_DATABASE, NEO4J_PASSWORD_ENV, NEO4J_USER, Config
 from .db import GraphStore, StoreError
 from .models import chat_model, embedder, model_id
 
@@ -76,28 +76,26 @@ def _parse_version(text: str) -> tuple[int, ...]:
 
 def check_neo4j(config: Config) -> CheckResult:
     name = "Neo4j"
-    settings = config.neo4j
-    password = os.environ.get(settings.password_env)
+    uri = config.neo4j.uri
+    password = os.environ.get(NEO4J_PASSWORD_ENV)
     if not password:
         return _fail(
             name,
-            f"{settings.password_env} is not set",
-            f"Add {settings.password_env}=... to .env in the repo root.",
+            f"{NEO4J_PASSWORD_ENV} is not set",
+            f"Add {NEO4J_PASSWORD_ENV}=... to .env in the repo root.",
         )
     try:
-        with GraphDatabase.driver(
-            settings.uri, auth=(settings.user, password), connection_timeout=5
-        ) as driver:
+        with GraphDatabase.driver(uri, auth=(NEO4J_USER, password), connection_timeout=5) as driver:
             driver.verify_connectivity()
             records, _, _ = driver.execute_query(
                 "CALL dbms.components() YIELD versions, edition "
                 "RETURN versions[0] AS version, edition",
-                database_=settings.database,
+                database_=NEO4J_DATABASE,
             )
     except AuthError:
         return _fail(
             name,
-            f"login failed for user '{settings.user}'",
+            f"login failed for user '{NEO4J_USER}'",
             "The password does not match the one Neo4j was first started with. "
             "Neo4j keeps the first password in data/neo4j; use that one or "
             "clear the folder.",
@@ -105,7 +103,7 @@ def check_neo4j(config: Config) -> CheckResult:
     except ServiceUnavailable:
         return _fail(
             name,
-            f"cannot reach {settings.uri}",
+            f"cannot reach {uri}",
             "Start Neo4j from the repo root: docker compose up -d",
         )
     except Neo4jError as e:
@@ -124,7 +122,7 @@ def check_neo4j(config: Config) -> CheckResult:
             f"version {version} is older than {need}",
             "Use the image in docker-compose.yml (neo4j:5.26-community).",
         )
-    return _ok(name, f"{version} {edition} at {settings.uri}")
+    return _ok(name, f"{version} {edition} at {uri}")
 
 
 def check_ollama(config: Config) -> list[CheckResult]:
