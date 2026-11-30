@@ -26,7 +26,6 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Sequence
-from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastmcp import Client
@@ -427,43 +426,36 @@ async def finalize(
     )
 
 
-@asynccontextmanager
-async def open_agent(
-    config: Config,
-    llm: BaseChatModel,
-    llm_id: str,
-    *,
-    corpus=None,
-    research: Callable[[str], AnswerResult] | None = None,
-):
-    """An agent connected to the MCP server, run in this process (corpus lets tests pass
-    fakes). research backs search_papers (see make_research)."""
-    async with Client(build_server(config, corpus)) as client:
-        agent = ToolAgent(llm, llm_id, client, research)
-        await agent.start()
-        yield agent
-
-
 class SyncAgent:
-    """The async agent behind a plain function call, for the API.
+    """The chat agent behind plain function calls, for the API. It runs the MCP server in
+    this process (corpus lets tests pass fakes); research backs search_papers (see
+    make_research). Keeps one event loop and one MCP connection open for its lifetime."""
 
-    Keeps one event loop and one MCP connection open for its lifetime."""
-
-    def __init__(self, config: Config, llm: BaseChatModel, llm_id: str, **kwargs):
+    def __init__(
+        self,
+        config: Config,
+        llm: BaseChatModel,
+        llm_id: str,
+        *,
+        corpus=None,
+        research: Callable[[str], AnswerResult] | None = None,
+    ):
         self._loop = asyncio.new_event_loop()
-        self._cm = open_agent(config, llm, llm_id, **kwargs)
-        self.agent: ToolAgent = self._loop.run_until_complete(self._cm.__aenter__())
+        self._client = Client(build_server(config, corpus))
+        self._loop.run_until_complete(self._client.__aenter__())
+        self.agent = ToolAgent(llm, llm_id, self._client, research)
+        self._loop.run_until_complete(self.agent.start())
 
     def ask(self, message: str, history: Sequence[tuple[str, str]] = ()) -> AnswerResult:
         return self._loop.run_until_complete(self.agent.ask(message, history))
 
     def close(self) -> None:
         try:
-            self._loop.run_until_complete(self._cm.__aexit__(None, None, None))
+            self._loop.run_until_complete(self._client.__aexit__(None, None, None))
         finally:
             # Let the MCP transport clean up while the loop is still open; otherwise its
             # finalizer runs later and fails on the closed loop.
-            self._cm = self.agent = None
+            self._client = self.agent = None
             gc.collect()
             self._loop.close()
 
