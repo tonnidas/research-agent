@@ -7,7 +7,7 @@ A GraphRAG research assistant for a corpus of research papers. It builds a knowl
 ```text
 data/corpus/*.pdf --> parse --> chunk --> embed --> extract --> resolve --> Neo4j
                                                                             |
-message --> chat agent --search_papers--> agent_pipeline retrieval <--------+
+message --> chat agent --search_papers--> adaptive retrieval <--------------+
                                           (vector + keyword + graph, rerank)
                                       --> answer with citations, or a refusal
 ```
@@ -23,7 +23,7 @@ research_agent/
 ├── src/research_agent/
 │   ├── cli.py             # every command
 │   ├── ingest/            # parse, chunk, embed, metadata, extract, resolve
-│   ├── retrieval/         # passage search, graph retrieval, fusion, agent_pipeline
+│   ├── retrieval/         # passage search, graph retrieval, fusion, adaptive retrieval
 │   ├── answer.py          # answer generation and citation checks
 │   ├── agent_tools.py     # chat agent: search_papers plus the MCP tools
 │   ├── chat.py            # chat history (data/chat.json)
@@ -157,7 +157,7 @@ What happens, step by step, for each command. Paths are relative to the repo roo
 2. The user updates `config.yaml` in the repo root to choose the models and settings:
    - **Models per role** (`models:`), each with `provider` (a LangChain provider name for `init_chat_model`, or for `init_embeddings` in the `embeddings` role), `model`, and `params` (passed as-is to the provider's model class, for example `region_name` and `max_tokens` for Bedrock, or `num_predict` and `reasoning` for Ollama):
      - `answer`: writes the cited answer.
-     - `agent`: the chat agent (tool calls, and the standalone question for `search_papers`), plus `agent_pipeline`'s classify and evidence-check calls and Text2Cypher.
+     - `agent`: the chat agent (tool calls, and the standalone question for `search_papers`), plus the `adaptive` strategy's classify and evidence-check calls and Text2Cypher.
      - `extractor`: extracts entities and relationships during ingest, and confirms entity merges.
      - `judge`: scores answers in eval; best a different model from `answer`.
      - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
@@ -215,15 +215,15 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
 
 ### Strategies (eval)
 
-`eval` compares three strategies on the same questions: `vector`, `hybrid`, and `agent_pipeline`. Each runs the steps below. The chat agent's `search_papers` tool runs the `agent_pipeline` strategy (Chat step 2).
+`eval` compares three strategies on the same questions: `vector`, `hybrid`, and `adaptive`. Each runs the steps below. The chat agent's `search_papers` tool runs the `adaptive` strategy (Chat step 2).
 
 1. **Retrieve,** depending on the strategy:
-   - **Passage search** (used by `vector`, `hybrid`, and `agent_pipeline`):
+   - **Passage search** (used by `vector`, `hybrid`, and `adaptive`):
      - `nomic-embed-text` embeds the question.
      - The Neo4j vector index `chunk_embedding` returns the top 50 `Chunk` nodes.
      - The Neo4j full-text index `chunk_text` (BM25) returns the top 50 over the same nodes.
      - The two lists are merged by reciprocal rank fusion (RRF).
-   - **Graph search** (used by `hybrid` and `agent_pipeline`):
+   - **Graph search** (used by `hybrid` and `adaptive`):
      - It matches entity names and aliases in the question against the graph.
      - It runs Cypher path templates in Neo4j: up to 3 hops, shortest paths, and paths to the label the question asks for.
      - It collects the `Chunk` nodes listed in the edges' `source_chunk_ids`, and turns the edges into graph facts.
@@ -231,7 +231,7 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
    - **Per strategy:**
      - `vector`: passage search.
      - `hybrid`: both, merged by RRF.
-     - `agent_pipeline`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice); either way the answer step gets the best passages and may reply `NOT_SUPPORTED`.
+     - `adaptive`: a fixed LangGraph pipeline. An LLM call classifies the question and picks the searches, the app runs them and merges them by RRF, then an LLM call checks whether the top passages are enough. If not, it suggests queries and the pipeline searches again (at most twice); either way the answer step gets the best passages and may reply `NOT_SUPPORTED`.
    - **Rerank:** Cohere Rerank 3.5 on Bedrock scores the question against up to 50 candidates and keeps the top 8.
 2. **Answer:** one LLM call (answer model: Claude Sonnet 5.5) gets the 8 numbered passages, the graph facts whose passages are among them, and the question. It writes an answer citing [1] to [8], or replies `NOT_SUPPORTED`.
 3. **Check:** the app removes citations outside the 8 passages and labels such as `[Graph facts]`, warns about uncited sentences, and maps each [n] to its paper, section, pages, and chunk ID.
@@ -248,7 +248,7 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
                +--no tool call--> END
    ```
 
-   - **`search_papers(question)`** (preferred; runs in the app, not on the MCP server): the LLM rewrites the message into a standalone question from the conversation, and the app runs the `agent_pipeline` strategy on it (Strategies steps 1 to 3). That answer is the turn's reply; the chat LLM never sees the passages.
+   - **`search_papers(question)`** (preferred; runs in the app, not on the MCP server): the LLM rewrites the message into a standalone question from the conversation, and the app runs the `adaptive` strategy on it (Strategies steps 1 to 3). That answer is the turn's reply; the chat LLM never sees the passages.
    - **The 9 MCP tools,** for quick lookups (paper metadata, counts with `run_cypher`, an entity's neighbors, a named passage): the results go back to the LLM, which writes the reply citing `[chunk_id]`.
    - Messages such as greetings or thanks need no tools.
    - The agent keeps no state between turns: each turn gets the earlier turns from `data/chat.json`. The LLM sees the current turn in full, plus earlier turns as question and answer pairs trimmed to about 24,000 tokens.
@@ -260,7 +260,7 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
 ### Eval
 
 1. The user runs `eval`, optionally with `--strategies`, `--sample`, or `--resume <run-id>`.
-2. For each question in `data/eval/questions.jsonl` and each strategy, the app runs Strategies steps 1 to 3. The chat agent is not evaluated; on standalone questions its `search_papers` runs `agent_pipeline`.
+2. For each question in `data/eval/questions.jsonl` and each strategy, the app runs Strategies steps 1 to 3. The chat agent is not evaluated; on standalone questions its `search_papers` runs the `adaptive` strategy.
 3. **Scoring:**
    - It matches each gold quote to `Chunk` IDs and computes R@5 and MRR on the retrieved passages.
    - An LLM judge (judge model: Claude Opus 5.5) scores correctness, faithfulness, and citation accuracy.

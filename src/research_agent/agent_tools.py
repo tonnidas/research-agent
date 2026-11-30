@@ -5,8 +5,8 @@
                 |  +--other MCP tools-- tools
                 +--no tool call--> END
 
-search_papers (local, preferred) runs the agent_pipeline strategy on a standalone
-question the LLM writes from the conversation: agent_pipeline retrieval, then the answer
+search_papers (local, preferred) runs the adaptive strategy on a standalone
+question the LLM writes from the conversation: adaptive retrieval, then the answer
 step over the top passages (answer.ask). Its result is the turn's answer; the chat LLM
 never sees the passages. The other tools come from the MCP server (run in this process)
 for quick lookups; for those, the chat LLM writes the answer itself and
@@ -126,7 +126,7 @@ def _collect_passages(value, found: dict) -> None:
 class ToolAgent:
     """One compiled agent graph over an open MCP client. It keeps nothing between turns.
 
-    research answers one standalone question (agent_pipeline retrieval plus the answer
+    research answers one standalone question (adaptive retrieval plus the answer
     step); without it, search_papers returns an error to the model."""
 
     def __init__(
@@ -471,7 +471,7 @@ def new_thread() -> str:
 
 
 def make_research(config: Config, store, emb, search) -> Callable[[str], AnswerResult]:
-    """search_papers: the agent_pipeline strategy (retrieval, then the answer step)."""
+    """search_papers: the adaptive strategy (retrieval, then the answer step)."""
     answer_llm = chat_model(config, "answer")
     agent_llm = chat_model(config, "agent")
 
@@ -483,7 +483,7 @@ def make_research(config: Config, store, emb, search) -> Callable[[str], AnswerR
             llm=answer_llm,
             llm_id=model_id(config.models.answer),
             top_k=config.retrieval.top_k,
-            strategy="agent_pipeline",
+            strategy="adaptive",
             agent_llm=agent_llm,
             search=search,
         )

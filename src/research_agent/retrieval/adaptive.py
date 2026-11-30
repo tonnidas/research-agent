@@ -1,4 +1,4 @@
-"""agent_pipeline retrieval: a fixed LangGraph pipeline that plans retrieval and checks
+"""Adaptive retrieval: a fixed LangGraph pipeline that plans retrieval and checks
 its evidence. It returns passages and graph facts; answer.ask writes the answer.
 
 classify -> plan -> retrieve -> check_evidence --enough--> passages
@@ -20,8 +20,7 @@ from ..db import ChunkHit, GraphStore
 from ..models import Embedder
 from .evidence import format_evidence
 from .graph import Fact, graph_retrieve, render_facts
-from .hybrid import rrf
-from .search import Search
+from .search import Search, rrf
 
 MAX_REPLANS = 2
 # Extra vector queries the evidence check may ask for in one replan.
@@ -113,7 +112,7 @@ def build_agent(
     top_k: int,
     search: Search | None = None,
 ):
-    """Compile the pipeline graph. pipeline_retrieve runs it."""
+    """Compile the pipeline graph. adaptive_retrieve runs it."""
     search = search or Search()
 
     def passages(query: str, k: int) -> list[ChunkHit]:
@@ -250,7 +249,7 @@ def build_agent(
 
 
 @dataclass
-class PipelineResult:
+class AdaptiveResult:
     hits: list[ChunkHit]
     # Graph facts whose passages are among the hits, as text for the answer prompt.
     facts: list[str]
@@ -262,7 +261,7 @@ class PipelineResult:
     seconds: float = 0.0
 
 
-def pipeline_retrieve(
+def adaptive_retrieve(
     question: str,
     *,
     store: GraphStore,
@@ -270,7 +269,7 @@ def pipeline_retrieve(
     agent_llm: BaseChatModel,
     top_k: int,
     search: Search | None = None,
-) -> PipelineResult:
+) -> AdaptiveResult:
     """Plan and check retrieval with the agent model; no answer."""
     t0 = time.perf_counter()
     search = search or Search()
@@ -279,7 +278,7 @@ def pipeline_retrieve(
     hits = state.get("hits", [])
     facts = render_facts(state.get("facts", []), hits)
     retrieval = {
-        "strategy": "agent_pipeline",
+        "strategy": "adaptive",
         "top_k": top_k,
         "type": state.get("qtype"),
         "plan": state.get("plan"),
@@ -292,7 +291,7 @@ def pipeline_retrieve(
         "search": search.describe(),
         "hits": [h.id for h in hits],
     }
-    return PipelineResult(
+    return AdaptiveResult(
         hits=hits,
         facts=facts,
         paths=state.get("paths", []),

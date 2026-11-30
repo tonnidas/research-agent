@@ -143,9 +143,9 @@ def test_search_papers_answers_the_turn_without_another_chat_call(make_agent):
     def research(question):
         asked.append(question)
         cite = Citation(1, "p1:5:0", "p1", "Title", "Sec", "p. 5", "BGRL uses WikiCS.")
-        trace = {"retrieval": {"strategy": "agent_pipeline"}, "agent": {"tokens": 10}}
+        trace = {"retrieval": {"strategy": "adaptive"}, "agent": {"tokens": 10}}
         return AnswerResult(
-            question, "agent_pipeline", "BGRL uses WikiCS [1].", False, [cite], [], trace=trace
+            question, "adaptive", "BGRL uses WikiCS [1].", False, [cite], [], trace=trace
         )
 
     agent, llm = make_agent(

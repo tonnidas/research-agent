@@ -9,11 +9,10 @@ from langchain_core.language_models import BaseChatModel
 
 from .db import ChunkHit, GraphStore
 from .models import Embedder
-from .retrieval.agent_pipeline import pipeline_retrieve
+from .retrieval.adaptive import adaptive_retrieve
 from .retrieval.evidence import check_citations, format_evidence, pages
 from .retrieval.graph import graph_retrieve, render_facts
-from .retrieval.hybrid import rrf
-from .retrieval.search import Search
+from .retrieval.search import Search, rrf
 
 NOT_SUPPORTED = "NOT_SUPPORTED"
 # A refused answer, as the chat agent sees it in the conversation.
@@ -112,7 +111,7 @@ class Retrieved:
     facts: list[str] = field(default_factory=list)  # graph facts for the answer prompt
     paths: list[str] = field(default_factory=list)  # graph paths, for the result
     retrieval: dict = field(default_factory=dict)  # trace["retrieval"]
-    agent: dict | None = None  # trace["agent"]: agent_pipeline's own LLM use
+    agent: dict | None = None  # trace["agent"]: the adaptive strategy's own LLM use
 
 
 def _vector(question, store, emb, top_k, search) -> Retrieved:
@@ -154,10 +153,10 @@ def _hybrid(question, store, emb, top_k, search, agent_llm) -> Retrieved:
     return Retrieved(hits, facts, g.paths, retrieval)
 
 
-def _pipeline(question, store, emb, top_k, search, agent_llm) -> Retrieved:
+def _adaptive(question, store, emb, top_k, search, agent_llm) -> Retrieved:
     if agent_llm is None:
-        raise ValueError("agent_pipeline needs the agent model")
-    p = pipeline_retrieve(
+        raise ValueError("the adaptive strategy needs the agent model")
+    p = adaptive_retrieve(
         question, store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search
     )
     # Even when the evidence check never passed, the answer model gets the best
@@ -181,7 +180,7 @@ def ask(
     """Retrieve with the given strategy, then the same answer and citation check for all.
 
     agent_llm is the agent role's model: it writes Text2Cypher queries for the graph
-    strategies and runs agent_pipeline. Without it, graph retrieval uses templates only.
+    strategies and runs the adaptive strategy. Without it, graph retrieval uses templates only.
     search sets reranking (default: no reranker).
     """
     search = search or Search()
@@ -190,8 +189,8 @@ def ask(
         r = _vector(question, store, emb, top_k, search)
     elif strategy == "hybrid":
         r = _hybrid(question, store, emb, top_k, search, agent_llm)
-    elif strategy == "agent_pipeline":
-        r = _pipeline(question, store, emb, top_k, search, agent_llm)
+    elif strategy == "adaptive":
+        r = _adaptive(question, store, emb, top_k, search, agent_llm)
     else:
         raise ValueError(f"unknown strategy {strategy!r}")
     t1 = time.perf_counter()

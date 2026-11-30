@@ -3,8 +3,8 @@ from conftest import FakeLLM, FakeMessage
 
 from research_agent.answer import ask
 from research_agent.db import ChunkHit
-from research_agent.retrieval import agent_pipeline as agent
-from research_agent.retrieval.agent_pipeline import MAX_REPLANS
+from research_agent.retrieval import adaptive as agent
+from research_agent.retrieval.adaptive import MAX_REPLANS
 from research_agent.retrieval.graph import Fact, GraphResult, Linked
 
 
@@ -65,7 +65,7 @@ def run(agent_llm, reply="An answer [1]."):
         llm=llm,
         llm_id="fake/llm",
         top_k=4,
-        strategy="agent_pipeline",
+        strategy="adaptive",
         agent_llm=agent_llm,
     )
     return result, llm
@@ -145,4 +145,4 @@ def test_failed_evidence_check_still_lets_the_answer_model_decide(retrieval):
 
 def test_ask_auto_needs_the_agent_model():
     with pytest.raises(ValueError, match="agent model"):
-        ask("Q?", store=None, emb=None, llm=None, llm_id="x", top_k=4, strategy="agent_pipeline")
+        ask("Q?", store=None, emb=None, llm=None, llm_id="x", top_k=4, strategy="adaptive")
