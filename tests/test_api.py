@@ -5,7 +5,6 @@ from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
 from research_agent.api_server import Services, create_app
-from research_agent.core.checks import CheckResult
 from research_agent.core.config import Config
 from research_agent.core.db import ChunkHit
 from research_agent.core.workspace import Workspace
@@ -77,7 +76,6 @@ def services(ws, **kw):
     defaults = dict(
         corpus=Corpus(Store(), None, None),
         agent=Agent(),
-        checks=lambda c: [CheckResult("Neo4j", "ok", "fake")],
     )
     defaults.update(kw)
     return Services(ws, Config(), **defaults)
@@ -89,9 +87,9 @@ def client(svc):
 
 def test_rejects_non_local_host(ws):
     app = create_app(services(ws))
-    assert TestClient(app, base_url="http://evil.example").get("/health").status_code == 400
-    assert TestClient(app, base_url=LOCAL).get("/health").status_code == 200
-    assert TestClient(app, base_url="http://localhost:8000").get("/health").status_code == 200
+    assert TestClient(app, base_url="http://evil.example").get("/status").status_code == 400
+    assert TestClient(app, base_url=LOCAL).get("/status").status_code == 200
+    assert TestClient(app, base_url="http://localhost:8000").get("/status").status_code == 200
 
 
 def test_corpus_routes_are_gone(ws):
@@ -99,12 +97,11 @@ def test_corpus_routes_are_gone(ws):
     for path in ("/documents", "/ingest"):
         assert c.post(path).status_code in (404, 405)
     assert c.get("/jobs/x").status_code == 404
+    assert c.get("/health").status_code == 404
 
 
-def test_health_and_status(ws):
+def test_status(ws):
     c = client(services(ws))
-    body = c.get("/health").json()
-    assert body["ok"] is True and body["checks"][0]["name"] == "Neo4j"
     assert c.get("/status").json() == {"papers": [], "graph": {"papers": 1, "chunks": 1}}
 
 

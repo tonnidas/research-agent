@@ -1,4 +1,4 @@
-"""Preflight checks that every command runs before doing work (and GET /health)."""
+"""Preflight checks that every command runs before doing work."""
 
 from __future__ import annotations
 

@@ -57,11 +57,6 @@ def call(api: httpx.Client, method: str, path: str, **kwargs):
 
 def library(api: httpx.Client) -> None:
     st.header("Library")
-    health = call(api, "GET", "/health")
-    if not health["ok"]:
-        for c in health["checks"]:
-            if c["status"] == "fail":
-                st.error(f"{c['name']}: {c['detail']}. {c['fix']}")
     st.caption(
         "To add or remove papers, change data/corpus/ and run: python research_agent.py ingest"
     )

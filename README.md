@@ -110,7 +110,7 @@ Runs at the start of `ingest`, `eval`, `serve`, and `mcp` (not `status`), before
    (`data/neo4j/` is created by `docker compose up -d`.)
 8. **Any fail:** the app prints every check in a table, then "How to fix" for each failure, and exits with code 1 without doing anything else.
 
-`mcp` prints the checks to stderr, because stdout carries the MCP protocol. `GET /health` in the API runs the same service checks.
+`mcp` prints the checks to stderr, because stdout carries the MCP protocol.
 
 ## Run
 
@@ -200,7 +200,7 @@ Each command has its own section below, step by step. Paths are relative to the 
 ## Serve
 
 1. The user runs `serve`. After the preflight checks, it starts the FastAPI service on 127.0.0.1:8000 in the same process (it rejects requests whose Host is not local), then Streamlit on 127.0.0.1:8501. The user opens it in a browser. Every page calls the API over HTTP. Both log to the terminal, tagged `[api]` and `[ui]`. Ctrl-C stops both.
-2. **Library page:** each paper's build status and the graph counts (`GET /status`), plus any failed preflight checks (`GET /health`). The UI cannot change the corpus or Neo4j: to add or remove papers, edit `data/corpus/` and run `ingest` from the CLI.
+2. **Library page:** each paper's build status and the graph counts (`GET /status`). The UI cannot change the corpus or Neo4j: to add or remove papers, edit `data/corpus/` and run `ingest` from the CLI.
 3. **Chat page:** the page loads the saved chat history (`GET /chat`) with tool calls, citations, and traces, and no model calls. Typing a message (`POST /chat`) runs Chat steps 2 to 4 with the MCP server in the same process and saves the turn. **Archive chat history** (`POST /chat/archive`) moves the history to `data/chat_archive_<time>.json`.
 4. **Explore page:** type an entity (`/entities/search`, then the neighborhood endpoint), see the graph, and read an edge's evidence (`/chunks/{id}`).
 5. **Evaluation page:** pick a run (`/eval/runs`) and read its report.

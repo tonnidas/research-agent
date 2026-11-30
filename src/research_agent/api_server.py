@@ -13,7 +13,6 @@ import asyncio
 import json
 import re
 import threading
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from typing import Annotated
@@ -24,7 +23,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .chat.agent import SyncAgent, make_research
 from .chat.history import ChatHistory
-from .core.checks import run_checks
 from .core.config import Config
 from .core.db import StoreError
 from .core.models import ModelError, chat_model, model_id
@@ -50,7 +48,6 @@ class Services:
     corpus: Corpus | None = None
     # The chat agent (chat.agent.SyncAgent): anything with ask(message, history).
     agent: object | None = None
-    checks: Callable[[Config], list] = run_checks
     history: ChatHistory = field(init=False)
     # The agent runs on its own event loop, one turn at a time.
     agent_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -96,14 +93,6 @@ def create_app(services: Services) -> FastAPI:
             return s.get_corpus()
         except (StoreError, ModelError) as e:
             raise HTTPException(503, str(e)) from e
-
-    @app.get("/health")
-    def health() -> dict:
-        checks = s.checks(s.config)
-        return {
-            "ok": all(c.status != "fail" for c in checks),
-            "checks": [asdict(c) for c in checks],
-        }
 
     @app.get("/status")
     def status() -> dict:
