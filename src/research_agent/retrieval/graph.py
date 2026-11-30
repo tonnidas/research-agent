@@ -132,7 +132,7 @@ class GraphResult:
     note: str | None = None
 
 
-def _norm(text: str) -> str:
+def norm(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).lower()
     return " " + " ".join(re.sub(r"[^a-z0-9]+", " ", text).split()) + " "
 
@@ -160,13 +160,13 @@ def link_entities(question: str, catalog: list[dict]) -> list[Linked]:
     Overlapping matches keep the longest span, so "graph attention networks" wins over
     a shorter entity inside it. Names of 1-2 characters must match case-sensitively.
     """
-    qn = _norm(question)
+    qn = norm(question)
     spans = []
     for row in catalog:
         for name in {row["name"], *(row.get("aliases") or [])}:
             if not name:
                 continue
-            n = _norm(name).strip()
+            n = norm(name).strip()
             if len(n) < 2:
                 continue
             if len(n) <= 2 and not re.search(rf"\b{re.escape(name)}s?\b", question):

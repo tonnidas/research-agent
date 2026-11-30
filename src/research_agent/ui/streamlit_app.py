@@ -5,13 +5,24 @@ Run with `research_agent.py ui`, which binds Streamlit to 127.0.0.1.
 
 from __future__ import annotations
 
+import html
 import json
 
 import streamlit as st
 import streamlit.components.v1 as components
+from pyvis.network import Network
 
-from research_agent.explore import neighborhood_from_dict, to_html
 from research_agent.ui.client import ApiClient, ApiError
+
+COLORS = {
+    "Paper": "#4e79a7",
+    "Method": "#f28e2b",
+    "Dataset": "#59a14f",
+    "Problem": "#e15759",
+    "Concept": "#b07aa1",
+    "Researcher": "#9c755f",
+    "Institution": "#bab0ac",
+}
 
 
 def client() -> ApiClient:
@@ -128,6 +139,26 @@ def chat_page(api: ApiClient) -> None:
         show_answer(turn["answer"])
 
 
+def to_html(nb: dict) -> str:
+    """An interactive graph of a neighborhood (the API's /entities/{id}/neighborhood)."""
+    net = Network(height="800px", width="100%", directed=True, cdn_resources="in_line")
+    for n in nb["nodes"]:
+        net.add_node(
+            n["id"],
+            label=n["name"][:40],
+            title=f"{n['label']}: {n['name']}",
+            color=COLORS.get(n["label"], "#999999"),
+            size=30 if n["id"] == nb["center"]["id"] else 15,
+        )
+    for e in nb["edges"]:
+        tooltip = e["type"]
+        if e["evidence"]:
+            tooltip += f"\n{e['evidence']}\n({', '.join(e['chunk_ids'][:3])})"
+        net.add_edge(e["start"], e["end"], label=e["type"], title=html.escape(tooltip))
+    net.toggle_physics(True)
+    return net.generate_html()
+
+
 def explore_page(api: ApiClient) -> None:
     st.header("Explore")
     q = st.text_input("Entity")
@@ -141,16 +172,15 @@ def explore_page(api: ApiClient) -> None:
         st.warning(f"No entity named {q!r}. Close matches: {names}")
         return
     st.subheader(f"{entity['name']} ({entity['label']})")
-    nb = neighborhood_from_dict(api.neighborhood(entity["id"], entity["label"], hops))
+    nb = api.neighborhood(entity["id"], entity["label"], hops)
     components.html(to_html(nb), height=600, scrolling=True)
-    edges = {
-        f"{nb.nodes[e.start]['name']} -{e.type}-> {nb.nodes[e.end]['name']}": e for e in nb.edges
-    }
+    names = {n["id"]: n["name"] for n in nb["nodes"]}
+    edges = {f"{names[e['start']]} -{e['type']}-> {names[e['end']]}": e for e in nb["edges"]}
     if not edges:
         return
     pick = st.selectbox("Read the evidence for an edge", list(edges))
     edge = edges[pick]
-    for cid in edge.chunk_ids[:3]:
+    for cid in edge["chunk_ids"][:3]:
         chunk = api.chunk(cid)
         with st.expander(f"{chunk['paper_title']} | p. {chunk['page_start']} ({cid})"):
             st.text(chunk["text"])

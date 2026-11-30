@@ -7,20 +7,20 @@ Every function returns plain JSON-ready dicts.
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 
 from .config import Config
 from .db import ChunkHit, GraphStore, to_jsonable
-from .explore import find_entity as _find_entity
-from .explore import neighborhood
 from .models import Embedder, embedder
 from .retrieval.evidence import pages
-from .retrieval.graph import graph_retrieve, safe_cypher
+from .retrieval.graph import graph_retrieve, norm, safe_cypher
 from .retrieval.search import Search
 
 MAX_K = 20
 MAX_ROWS = 50
+MAX_PATHS = 500  # paths read for one neighborhood
 
 # Links between passages and the graph; not in the relationship patterns of schema_summary.
 STRUCTURAL = [
@@ -167,9 +167,73 @@ def get_paper(c: Corpus, paper_id: str) -> dict:
     return detail
 
 
+def match_entity(catalog: list[dict], query: str) -> tuple[dict | None, list[dict]]:
+    """Exact name or alias match first; otherwise the closest names as suggestions."""
+    q = norm(query).strip()
+    exact = [
+        r for r in catalog if q in {norm(n).strip() for n in [r["name"], *(r["aliases"] or [])]}
+    ]
+    if exact:
+        # Prefer extracted entities over papers or researchers with the same name.
+        exact.sort(key=lambda r: r["label"] in ("Paper", "Researcher"))
+        return exact[0], exact[1:]
+    names = {}
+    for r in catalog:
+        for n in [r["name"], *(r["aliases"] or [])]:
+            if n:
+                names.setdefault(norm(n).strip(), r)
+    close = difflib.get_close_matches(q, list(names), n=5, cutoff=0.6)
+    seen, suggestions = set(), []
+    for cand in close:
+        r = names[cand]
+        if (r["label"], r["id"]) not in seen:
+            seen.add((r["label"], r["id"]))
+            suggestions.append(r)
+    return None, suggestions
+
+
 def find_entity(c: Corpus, name: str) -> dict:
-    match, others = _find_entity(c.store.entity_catalog(), name)
+    match, others = match_entity(c.store.entity_catalog(), name)
     return {"match": match, "others": others}
+
+
+def _snippet(text: str, name: str, width: int = 120) -> str:
+    i = text.lower().find(name.lower())
+    if i < 0:
+        return " ".join(text.split())[: 2 * width]
+    return " ".join(text[max(0, i - width) : i + len(name) + width].split())
+
+
+def neighborhood(store: GraphStore, entity: dict, hops: int) -> dict:
+    """Nodes and edges within hops of entity; each edge carries a snippet of its evidence."""
+    paths = store.expand_paths(entity["label"], entity["id"], hops, MAX_PATHS)
+    nodes = {entity["id"]: {"label": entity["label"], "id": entity["id"], "name": entity["name"]}}
+    edges: dict[tuple, dict] = {}
+    for p in paths:
+        for n in p["nodes"]:
+            nodes.setdefault(n["id"], n)
+        for r in p["rels"]:
+            edges.setdefault(
+                (r["start"], r["type"], r["end"]),
+                {
+                    "type": r["type"],
+                    "start": r["start"],
+                    "end": r["end"],
+                    "chunk_ids": r["source_chunk_ids"],
+                    "evidence": "",
+                },
+            )
+    first_chunks = {e["chunk_ids"][0] for e in edges.values() if e["chunk_ids"]}
+    texts = {h.id: h.text for h in store.chunks_by_ids(sorted(first_chunks))}
+    for e in edges.values():
+        if e["chunk_ids"] and e["chunk_ids"][0] in texts:
+            other = nodes[e["end"] if e["start"] == entity["id"] else e["start"]]["name"]
+            e["evidence"] = _snippet(texts[e["chunk_ids"][0]], other)
+    return {
+        "center": nodes[entity["id"]],
+        "nodes": list(nodes.values()),
+        "edges": list(edges.values()),
+    }
 
 
 def get_neighborhood(c: Corpus, entity_id: str, label: str, hops: int = 1) -> dict:
@@ -179,18 +243,4 @@ def get_neighborhood(c: Corpus, entity_id: str, label: str, hops: int = 1) -> di
     )
     if entity is None:
         raise ValueError(f"no {label} with id {entity_id}; use find_entity first")
-    nb = neighborhood(c.store, entity, max(1, min(3, hops)))
-    return {
-        "center": nb.center,
-        "nodes": list(nb.nodes.values()),
-        "edges": [
-            {
-                "type": e.type,
-                "start": e.start,
-                "end": e.end,
-                "chunk_ids": e.chunk_ids,
-                "evidence": e.evidence,
-            }
-            for e in nb.edges
-        ],
-    }
+    return neighborhood(c.store, entity, max(1, min(3, hops)))

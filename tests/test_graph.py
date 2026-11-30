@@ -2,7 +2,6 @@ import pytest
 from conftest import FakeLLM
 
 from research_agent.db import ChunkHit
-from research_agent.explore import find_entity, neighborhood
 from research_agent.retrieval.graph import (
     _Cypher,
     answer_label,
@@ -12,6 +11,7 @@ from research_agent.retrieval.graph import (
     safe_cypher,
     score_path,
 )
+from research_agent.tools import match_entity, neighborhood
 
 CATALOG = [
     {"label": "Method", "id": "gat", "name": "GAT", "aliases": ["GAT", "Graph Attention Networks"]},
@@ -222,14 +222,15 @@ def test_graph_retrieve_reports_bad_generated_cypher():
 
 
 def test_explore_finds_entities_and_neighbors():
-    found, _ = find_entity(CATALOG, "graph attention networks")
+    found, _ = match_entity(CATALOG, "graph attention networks")
     assert found["id"] == "gat"
-    missing, suggestions = find_entity(CATALOG, "GRACEE")
+    missing, suggestions = match_entity(CATALOG, "GRACEE")
     assert missing is None and suggestions[0]["id"] == "grace"
 
     store = GraphStoreFake()
     nb = neighborhood(
         store, {"label": "Problem", "id": "false-negatives", "name": "false negatives"}, 3
     )
-    assert any(e.type == "ADDRESSES" and nb.nodes[e.start]["name"] == "ProGCL" for e in nb.edges)
-    assert len(nb.nodes) == 4 and len(nb.edges) == 3
+    names = {n["id"]: n["name"] for n in nb["nodes"]}
+    assert any(e["type"] == "ADDRESSES" and names[e["start"]] == "ProGCL" for e in nb["edges"])
+    assert len(nb["nodes"]) == 4 and len(nb["edges"]) == 3
