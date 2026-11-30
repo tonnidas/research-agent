@@ -258,7 +258,6 @@ class AdaptiveResult:
     enough: bool
     retrieval: dict = field(default_factory=dict)
     tokens: int = 0
-    seconds: float = 0.0
 
 
 def adaptive_retrieve(
@@ -271,7 +270,6 @@ def adaptive_retrieve(
     search: Search | None = None,
 ) -> AdaptiveResult:
     """Plan and check retrieval with the agent model; no answer."""
-    t0 = time.perf_counter()
     search = search or Search()
     agent = build_agent(store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search)
     state: AgentState = agent.invoke({"question": question})
@@ -298,5 +296,4 @@ def adaptive_retrieve(
         enough=bool(state.get("enough")),
         retrieval=retrieval,
         tokens=state.get("tokens", 0),
-        seconds=round(time.perf_counter() - t0, 2),
     )

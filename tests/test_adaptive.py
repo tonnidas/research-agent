@@ -46,8 +46,8 @@ def retrieval(monkeypatch):
             facts=[Fact("GRACE EVALUATED_ON Cora", ["g:1:0"])],
             paths=["Paper:GRACE -EVALUATED_ON-> Dataset:Cora"],
             linked=[
-                Linked("Method", "grace", "GRACE", "grace"),
-                Linked("Method", "gca", "GCA", "gca"),
+                Linked("Method", "grace", "GRACE"),
+                Linked("Method", "gca", "GCA"),
             ],
         )
 

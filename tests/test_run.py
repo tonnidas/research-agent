@@ -201,8 +201,7 @@ def test_citations_found_from_reference_titles(tmp_path, run, fake_store):
     citing[2][-1] = ("[1] B. Author. Adaptive views for graph contrastive learning. 2021.", 10)
     make_pdf(ws.corpus_dir / "2101.00001.pdf", cited)
     make_pdf(ws.corpus_dir / "2101.00002.pdf", citing)
-    report = run(ws)
-    assert report.citations == 1
+    run(ws)
     assert fake_store.citations == [("2101.00002", "2101.00001", "reference_title")]
 
 

@@ -6,7 +6,6 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import Config
@@ -40,16 +39,11 @@ class BuildReport:
     skipped: dict[str, int] = field(default_factory=lambda: dict.fromkeys(STAGES, 0))
     failed: list[tuple[str, str]] = field(default_factory=list)
     files: int = 0
-    citations: int | None = None
     graph: dict[str, int] = field(default_factory=dict)
     resolution: dict[str, int] | None = None
     papers_written: int = 0
     # Files deleted from corpus/ whose papers ingest removed from the graph.
     removed: list[str] = field(default_factory=list)
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _fingerprints(sha256: str, config: Config) -> dict[str, str]:
@@ -167,7 +161,6 @@ def ingest(
             if openalex is not None:
                 edges = find_citations(_citation_inputs(ws, manifest, present))
                 resources.store.set_citations(sorted(edges))
-                report.citations = len({(a, b) for a, b, _ in edges})
             report.graph = resources.store.graph_counts()
     finally:
         resources.close()
@@ -276,7 +269,7 @@ def _resolve_and_write(ws, config, manifest, present, resources, report) -> None
 
 
 def _extract_paper(
-    ws, config, entry, chunks_path, extraction_path, resources, *, on_chunk
+    config, entry, chunks_path, extraction_path, resources, *, on_chunk
 ) -> list[ChunkExtraction]:
     """Extract every selected chunk, reusing cached results chunk by chunk.
 
@@ -340,7 +333,7 @@ def _build_one(ws, config, manifest, path, present, resources, openalex, report,
             entry["paper_id"] = parsed.paper_id
             parsed_path = ws.parsed_dir / cache_name(parsed.paper_id)
             write_json_atomic(parsed_path, parsed.to_dict())
-            entry["stages"]["parse"] = {"fingerprint": fps["parse"], "completed_at": _now()}
+            entry["stages"]["parse"] = {"fingerprint": fps["parse"]}
             entry["stats"].update(
                 title=parsed.title,
                 pages=parsed.num_pages,
@@ -361,7 +354,7 @@ def _build_one(ws, config, manifest, path, present, resources, openalex, report,
                 parsed, config.chunking.target_tokens, config.chunking.overlap_tokens
             )
             write_json_atomic(chunks_path, [c.to_dict() for c in chunks])
-            entry["stages"]["chunk"] = {"fingerprint": fps["chunk"], "completed_at": _now()}
+            entry["stages"]["chunk"] = {"fingerprint": fps["chunk"]}
             entry["stats"]["chunks"] = len(chunks)
             manifest.save()
             report.ran["chunk"] += 1
@@ -385,7 +378,7 @@ def _build_one(ws, config, manifest, path, present, resources, openalex, report,
             }
             store.replace_paper_chunks(paper, chunks, vectors)
             resources.wrote = True
-            entry["stages"]["embed"] = {"fingerprint": fps["embed"], "completed_at": _now()}
+            entry["stages"]["embed"] = {"fingerprint": fps["embed"]}
             report.ran["embed"] += 1
         else:
             report.skipped["embed"] += 1
@@ -408,7 +401,7 @@ def _build_one(ws, config, manifest, path, present, resources, openalex, report,
                 write_json_atomic(cache_path, cached)
             meta = _cached_metadata(cached)
             store.write_metadata(pid, meta)
-            entry["stages"]["metadata"] = {"fingerprint": fps["metadata"], "completed_at": _now()}
+            entry["stages"]["metadata"] = {"fingerprint": fps["metadata"]}
             entry["stats"]["openalex"] = meta["openalex_id"] if meta else None
             if meta:
                 entry["stats"]["authors"] = len(meta["authors"])
@@ -422,7 +415,6 @@ def _build_one(ws, config, manifest, path, present, resources, openalex, report,
             report.skipped["extract"] += 1
         elif not _is_done(entry, "extract", fps["extract"], extraction_path):
             results = _extract_paper(
-                ws,
                 config,
                 entry,
                 chunks_path,
@@ -431,7 +423,7 @@ def _build_one(ws, config, manifest, path, present, resources, openalex, report,
                 on_chunk=lambda i, n: on_file and on_file(f"{key} (extract {i}/{n})"),
             )
             # The graph is written after resolution, once every paper is extracted.
-            entry["stages"]["extract"] = {"fingerprint": fps["extract"], "completed_at": _now()}
+            entry["stages"]["extract"] = {"fingerprint": fps["extract"]}
             dropped: dict[str, int] = {}
             for r in results:
                 for reason, n in r.dropped.items():

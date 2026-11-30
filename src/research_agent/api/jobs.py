@@ -18,7 +18,6 @@ def _now() -> str:
 
 class JobOut(BaseModel):
     id: str
-    kind: Literal["ingest"]
     state: Literal["queued", "running", "done", "failed"]
     created_at: str
     finished_at: str | None = None
@@ -47,7 +46,7 @@ class Jobs:
         with self._lock:
             if any(j.state in ("queued", "running") for j in self._jobs.values()):
                 raise JobBusy("an ingest is already running")
-            job = JobOut(id=uuid.uuid4().hex[:12], kind="ingest", state="queued", created_at=_now())
+            job = JobOut(id=uuid.uuid4().hex[:12], state="queued", created_at=_now())
             self._jobs[job.id] = job
 
         def on_file(key: str) -> None:

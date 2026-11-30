@@ -56,14 +56,6 @@ class PaperMetadata:
     def to_dict(self) -> dict:
         return asdict(self)
 
-    @classmethod
-    def from_dict(cls, d: dict) -> PaperMetadata:
-        authors = [
-            Author(**{**a, "institutions": [Institution(**i) for i in a["institutions"]]})
-            for a in d["authors"]
-        ]
-        return cls(**{**d, "authors": authors})
-
 
 def _short_id(url: str | None) -> str | None:
     return url.rsplit("/", 1)[-1] if url else None
@@ -160,10 +152,6 @@ class OpenAlexClient:
             if title_similarity(work.get("title") or "", paper.title) >= MIN_TITLE_SIMILARITY:
                 return work, "title_search"
         return None
-
-    def lookup(self, paper: ParsedPaper) -> PaperMetadata | None:
-        found = self.find_work(paper)
-        return parse_work(*found) if found else None
 
 
 def references_text(paper: ParsedPaper) -> str:

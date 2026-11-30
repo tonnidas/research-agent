@@ -96,7 +96,6 @@ class Linked:
     label: str
     id: str
     name: str
-    matched: str
 
 
 @dataclass
@@ -179,13 +178,11 @@ def link_entities(question: str, catalog: list[dict]) -> list[Linked]:
     spans.sort(key=lambda s: (-(s[1] - s[0]), s[0]))
     taken: list[tuple[int, int]] = []
     linked: dict[tuple[str, str], Linked] = {}
-    for start, end, row, name in spans:
+    for start, end, row, _ in spans:
         if any(start < e and s < end for s, e in taken):
             continue
         taken.append((start, end))
-        linked.setdefault(
-            (row["label"], row["id"]), Linked(row["label"], row["id"], row["name"], name)
-        )
+        linked.setdefault((row["label"], row["id"]), Linked(row["label"], row["id"], row["name"]))
     return list(linked.values())
 
 

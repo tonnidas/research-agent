@@ -119,7 +119,7 @@ class Manifest:
     """Per-file content hash and completed ingest stages.
 
     Shape: {"version": 1, "papers": {"corpus/x.pdf": {"sha256", "paper_id",
-    "stages": {"parse": {"fingerprint", "completed_at"}}, "stats": {...}, "error"}}}
+    "stages": {"parse": {"fingerprint"}}, "stats": {...}, "error"}}}
     """
 
     def __init__(self, path: Path, data: dict | None = None):

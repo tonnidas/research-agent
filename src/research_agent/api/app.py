@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Annotated
 
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -35,12 +36,8 @@ from ..models import ModelError, chat_model, model_id
 from ..workspace import Workspace
 from .jobs import JobBusy, JobOut, Jobs
 
-try:  # Bedrock errors, such as an expired AWS token
-    from botocore.exceptions import BotoCoreError, ClientError
-
-    PROVIDER_ERRORS: tuple[type[Exception], ...] = (BotoCoreError, ClientError)
-except ImportError:
-    PROVIDER_ERRORS = ()
+# Bedrock errors, such as an expired AWS token.
+PROVIDER_ERRORS = (BotoCoreError, ClientError)
 
 # serve binds IPv4 only; TrustedHostMiddleware cannot parse a bracketed IPv6 Host.
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]

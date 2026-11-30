@@ -296,7 +296,7 @@ class ToolAgent:
     async def ask(self, message: str, history: Sequence[tuple[str, str]] = ()) -> AnswerResult:
         """One user turn. history holds the earlier turns as (message, reply) pairs."""
         # The run ID keys this turn's search_papers answer; turns can run concurrently.
-        run_id = new_thread()
+        run_id = uuid.uuid4().hex
         config = {"configurable": {"thread_id": run_id}, "recursion_limit": 4 * MAX_TOOL_CALLS}
         earlier = [m for asked, said in history for m in (HumanMessage(asked), AIMessage(said))]
         prior_messages = len(earlier)
@@ -458,16 +458,6 @@ class SyncAgent:
             self._client = self.agent = None
             gc.collect()
             self._loop.close()
-
-    def __enter__(self) -> SyncAgent:
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
-
-
-def new_thread() -> str:
-    return uuid.uuid4().hex
 
 
 def make_research(config: Config, corpus: tools.Corpus) -> Callable[[str], AnswerResult]:

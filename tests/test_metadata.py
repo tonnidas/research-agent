@@ -5,7 +5,6 @@ from research_agent.ingest import metadata as md
 from research_agent.ingest.metadata import (
     MetadataError,
     OpenAlexClient,
-    PaperMetadata,
     find_citations,
     parse_work,
     title_similarity,
@@ -53,7 +52,6 @@ def test_parse_work():
     assert (first.id, first.name, first.position) == ("A5015101640", "Yanqiao Zhu", 0)
     assert first.institutions[0].id == "I19820366"
     assert (second.id, second.name) == ("unlinked:a-casanova", "A Casanova")
-    assert PaperMetadata.from_dict(meta.to_dict()) == meta
 
 
 def client_with(handler):
@@ -69,8 +67,8 @@ def test_lookup_by_arxiv_doi():
         seen.append(request)
         return httpx.Response(200, json=WORK)
 
-    meta = client_with(handler).lookup(paper())
-    assert meta.matched_by == "arxiv_doi"
+    _, how = client_with(handler).find_work(paper())
+    assert how == "arxiv_doi"
     assert seen[0].url.path == "/works/doi:10.48550/arXiv.2006.04131"
     assert seen[0].url.params["mailto"] == "me@example.com"
 
@@ -82,7 +80,7 @@ def test_lookup_falls_back_to_title_search():
         other = {**WORK, "title": "Something Else Entirely"}
         return httpx.Response(200, json={"results": [other, WORK]})
 
-    meta = client_with(handler).lookup(paper())
+    meta = parse_work(*client_with(handler).find_work(paper()))
     assert meta.matched_by == "title_search"
     assert meta.openalex_id == "W3033039844"
 
@@ -91,7 +89,7 @@ def test_title_search_rejects_weak_matches():
     def handler(request):
         return httpx.Response(200, json={"results": [{**WORK, "title": "Graph Learning"}]})
 
-    assert client_with(handler).lookup(paper("sha256:abc", WORK["title"])) is None
+    assert client_with(handler).find_work(paper("sha256:abc", WORK["title"])) is None
 
 
 def test_retries_rate_limit_then_succeeds(monkeypatch):
@@ -102,14 +100,14 @@ def test_retries_rate_limit_then_succeeds(monkeypatch):
         calls["n"] += 1
         return httpx.Response(429) if calls["n"] == 1 else httpx.Response(200, json=WORK)
 
-    assert client_with(handler).lookup(paper()) is not None
+    assert client_with(handler).find_work(paper()) is not None
     assert calls["n"] == 2
 
 
 def test_gives_up_after_retries(monkeypatch):
     monkeypatch.setattr(md.time, "sleep", lambda s: None)
     with pytest.raises(MetadataError):
-        client_with(lambda r: httpx.Response(503)).lookup(paper())
+        client_with(lambda r: httpx.Response(503)).find_work(paper())
 
 
 def test_title_similarity():
