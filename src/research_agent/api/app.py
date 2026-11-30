@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -34,8 +34,7 @@ from ..ingest.run import ingest as run_ingest
 from ..models import ModelError, chat_model, embedder, model_id
 from ..retrieval.search import Search
 from ..workspace import Workspace
-from .jobs import JobBusy, Jobs
-from .schemas import ChatRequest, JobOut
+from .jobs import JobBusy, JobOut, Jobs
 
 try:  # Bedrock errors, such as an expired AWS token
     from botocore.exceptions import BotoCoreError, ClientError
@@ -173,12 +172,12 @@ def create_app(services: Services) -> FastAPI:
         return {"turns": s.history.turns()}
 
     @app.post("/chat")
-    def chat(body: ChatRequest) -> dict:
+    def chat(message: Annotated[str, Body(embed=True, min_length=1, max_length=2000)]) -> dict:
         """One chat turn with agent_tools, appended to the shared history."""
         try:
             with s.agent_lock:
-                result = s.get_agent().ask(body.message, s.history.pairs())
-                turn = s.history.append(body.message, result)
+                result = s.get_agent().ask(message, s.history.pairs())
+                turn = s.history.append(message, result)
         except (StoreError, ModelError, *PROVIDER_ERRORS) as e:
             raise HTTPException(503, f"{type(e).__name__}: {e}") from e
         return turn

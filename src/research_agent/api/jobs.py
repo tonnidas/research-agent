@@ -7,12 +7,25 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
+from typing import Literal
 
-from .schemas import JobOut
+from pydantic import BaseModel, Field
 
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class JobOut(BaseModel):
+    id: str
+    kind: Literal["ingest"]
+    state: Literal["queued", "running", "done", "failed"]
+    created_at: str
+    finished_at: str | None = None
+    current: str | None = Field(None, description="File being built.")
+    files_done: int = 0
+    report: dict | None = None
+    error: str | None = None
 
 
 class JobBusy(Exception):
