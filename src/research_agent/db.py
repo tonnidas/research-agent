@@ -1,4 +1,4 @@
-"""Neo4j access: schema, chunk storage, and vector search."""
+"""Neo4j access: the graph schema, chunk storage, and vector search."""
 
 from __future__ import annotations
 
@@ -11,8 +11,19 @@ from neo4j.exceptions import AuthError, ServiceUnavailable
 from neo4j.graph import Node, Path, Relationship
 
 from .config import NEO4J_DATABASE, NEO4J_PASSWORD_ENV, NEO4J_USER, Config
-from .ingest.extract import ENTITY_TYPES, PAPER, SIGNATURES
 
+# Extracted entity labels and relationship types.
+PAPER = "Paper"
+ENTITY_TYPES = ("Method", "Dataset", "Problem", "Concept")
+# Relationship type -> (source label, target label).
+SIGNATURES: dict[str, tuple[str, str]] = {
+    "PROPOSES": (PAPER, "Method"),
+    "EVALUATED_ON": (PAPER, "Dataset"),
+    "COMPARES_WITH": (PAPER, "Method"),
+    "ADDRESSES": ("Method", "Problem"),
+    "EXTENDS": ("Method", "Method"),
+    "USES": ("Method", "Concept"),
+}
 VECTOR_INDEX = "chunk_embedding"
 # Lucene full-text index on chunk text, for keyword (BM25) search.
 TEXT_INDEX = "chunk_text"

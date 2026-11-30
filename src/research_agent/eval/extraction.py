@@ -7,7 +7,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from ..ingest.extract import SIGNATURES, entity_id
+from ..db import SIGNATURES
+from ..ingest.extract import entity_id
 from .dataset import DatasetError
 
 PAPER_SOURCE = "paper"

@@ -11,20 +11,11 @@ from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field, ValidationError
 
+from ..db import PAPER, SIGNATURES
+
 # Bump when the prompt or validation changes, so chunks are re-extracted.
 EXTRACT_VERSION = 1
 
-PAPER = "Paper"
-ENTITY_TYPES = ("Method", "Dataset", "Problem", "Concept")
-# Relationship type -> (source label, target label).
-SIGNATURES: dict[str, tuple[str, str]] = {
-    "PROPOSES": (PAPER, "Method"),
-    "EVALUATED_ON": (PAPER, "Dataset"),
-    "COMPARES_WITH": (PAPER, "Method"),
-    "ADDRESSES": ("Method", "Problem"),
-    "EXTENDS": ("Method", "Method"),
-    "USES": ("Method", "Concept"),
-}
 THIS_PAPER = "THIS_PAPER"
 # Paper-side aliases the model sometimes uses instead of THIS_PAPER.
 _PAPER_ALIASES = {"this paper", "the paper", "this work", "we", "our work", "the authors"}
