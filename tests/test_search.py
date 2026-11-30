@@ -64,11 +64,6 @@ def test_rank_with_reranker_reorders_and_sets_scores():
     assert rr.seen[0][0] == "q"
 
 
-def test_pool_is_candidates_only_with_a_reranker():
-    assert Search().pool(8) == 8
-    assert Search(reranker=Reranker(), candidates=50).pool(8) == 50
-
-
 def test_reranker_from_config(monkeypatch):
     config = Config()
     assert make_reranker(config) is None

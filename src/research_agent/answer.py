@@ -116,7 +116,7 @@ class Retrieved:
 
 
 def _vector(question, store, emb, top_k, search) -> Retrieved:
-    hits = search.rank(question, search.passages(store, emb, question, search.pool(top_k)), top_k)
+    hits = search.rank(question, search.passages(store, emb, question, search.candidates), top_k)
     return Retrieved(
         hits,
         retrieval={
@@ -131,10 +131,7 @@ def _vector(question, store, emb, top_k, search) -> Retrieved:
 
 def _hybrid(question, store, emb, top_k, search, agent_llm) -> Retrieved:
     """Graph search and passage search, merged by RRF."""
-    pool = search.pool(top_k)
-    # Without a reranker, hybrid draws twice as many candidates per side before fusing.
-    if search.reranker is None:
-        pool = top_k * 2
+    pool = search.candidates
     g = graph_retrieve(store, question, pool, agent_llm)
     fused, ranks = rrf(
         {"vector": search.passages(store, emb, question, pool), "graph": g.hits}, pool

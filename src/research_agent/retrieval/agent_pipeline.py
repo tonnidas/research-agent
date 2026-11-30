@@ -145,10 +145,7 @@ def build_agent(
         q, plan = state["question"], state["plan"]
         pools: dict[str, list[ChunkHit]] = {}
         facts, paths, linked, cypher = [], [], [], []
-        # Without a reranker, hybrid-style plans draw twice as many candidates per list.
-        pool_k = search.pool(top_k)
-        if search.reranker is None and plan != "vector":
-            pool_k = top_k * 2
+        pool_k = search.candidates
         if plan in ("hybrid", "comparison"):
             g = graph_retrieve(store, q, pool_k, agent_llm)
             pools["graph"] = g.hits
@@ -180,7 +177,7 @@ def build_agent(
 
     def check_evidence(state: AgentState) -> dict:
         t0 = time.perf_counter()
-        fused, _ = rrf(state["pools"], search.pool(top_k))
+        fused, _ = rrf(state["pools"], search.candidates)
         hits = search.rank(state["question"], fused, top_k)
         if not hits:
             return {
@@ -225,7 +222,7 @@ def build_agent(
         pools = dict(state["pools"])
         queries = state.get("followups") or ([state["missing"]] if state.get("missing") else [])
         for i, query in enumerate(queries):
-            pools[f"replan{n}:{i}"] = passages(query, search.pool(top_k))
+            pools[f"replan{n}:{i}"] = passages(query, search.candidates)
         return {
             "pools": pools,
             "replans": n,

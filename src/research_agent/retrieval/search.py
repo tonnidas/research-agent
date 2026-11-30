@@ -71,10 +71,6 @@ class Search:
         r = config.retrieval
         return cls(make_reranker(config), r.candidates)
 
-    def pool(self, top_k: int) -> int:
-        """Passages to gather per list before the final cut."""
-        return self.candidates if self.reranker else top_k
-
     def passages(self, store: GraphStore, emb: Embedder, query: str, k: int) -> list[ChunkHit]:
         """Top k passages by vector search merged with keyword (BM25) search."""
         vector = store.vector_search(emb.embed_query(query), k)
@@ -92,5 +88,5 @@ class Search:
     def describe(self) -> dict:
         return {
             "reranker": self.reranker.id if self.reranker else None,
-            "candidates": self.candidates if self.reranker else None,
+            "candidates": self.candidates,
         }

@@ -114,9 +114,10 @@ class RerankerRef(_Strict):
 
 class Retrieval(_Strict):
     top_k: int = Field(8, gt=0)
-    # Optional reranker. Each strategy then gathers `candidates` passages, the reranker
-    # reorders them, and the top_k go to the answer step.
+    # Optional. Reorders the fused candidates before the top_k cut; without it the
+    # RRF order is kept.
     reranker: RerankerRef | None = None
+    # Passages each search gathers before fusion and the top_k cut.
     candidates: int = Field(50, gt=0)
 
 

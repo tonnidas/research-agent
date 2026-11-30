@@ -72,14 +72,14 @@ def _k(k: int) -> int:
 
 
 def search_passages(c: Corpus, query: str, k: int = 8) -> dict:
-    hits = c.search.passages(c.store, c.emb, query, c.search.pool(_k(k)))
+    hits = c.search.passages(c.store, c.emb, query, c.search.candidates)
     return {"query": query, "passages": [passage(h) for h in c.search.rank(query, hits, _k(k))]}
 
 
 def search_graph(c: Corpus, question: str, k: int = 8) -> dict:
     # Templates only: when no entity in the question is in the graph, the caller can
     # search passages, look names up with find_entity, or write Cypher with run_cypher.
-    g = graph_retrieve(c.store, question, c.search.pool(_k(k)), llm=None)
+    g = graph_retrieve(c.store, question, c.search.candidates, llm=None)
     hits = c.search.rank(question, g.hits, _k(k))
     out = {
         "question": question,

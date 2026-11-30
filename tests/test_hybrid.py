@@ -61,7 +61,7 @@ def test_hybrid_ask_fuses_graph_and_vector(monkeypatch):
     r = answer.ask(
         "Q?", store=None, emb=Emb(), llm=llm, llm_id="fake/llm", top_k=2, strategy="hybrid"
     )
-    assert pools == {"graph": 4, "vector": 4}
+    assert pools == {"graph": 50, "vector": 50}
     # s:1:0 is in both lists, so it ranks first.
     assert [h.id for h in r.retrieved] == ["s:1:0", "g:1:0"]
     assert r.citations[0].chunk_id == "g:1:0"
