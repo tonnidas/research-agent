@@ -101,7 +101,6 @@ class _EmbedResources:
                     )
                 self.store.drop_embeddings()
             self.store.ensure_schema(current)
-            self.store.ensure_graph_constraints()
         return self.store, self.embedder
 
     def extractor(self):

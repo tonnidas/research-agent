@@ -143,9 +143,6 @@ class FakeStore:
         self.chunks[paper["id"]] = list(zip(chunks, vectors, strict=True))
 
     # Metadata
-    def ensure_graph_constraints(self):
-        pass
-
     def paper_metadata_status(self, paper_id):
         return self.metadata.get(paper_id, {}).get("status")
 

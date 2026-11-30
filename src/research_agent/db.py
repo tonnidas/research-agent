@@ -56,6 +56,41 @@ class ChunkHit:
     score: float
 
 
+def _unlink_affiliations(tx, paper_id: str) -> None:
+    """Remove paper_id from AFFILIATED_WITH edges; delete edges no paper backs any more."""
+    tx.run(
+        "MATCH ()-[aw:AFFILIATED_WITH]->() WHERE $pid IN aw.papers "
+        "SET aw.papers = [x IN aw.papers WHERE x <> $pid] "
+        "WITH aw WHERE size(aw.papers) = 0 DELETE aw",
+        pid=paper_id,
+    )
+
+
+def _prune_chunk_refs(tx, prefix: str) -> None:
+    """Remove chunk IDs starting with prefix from extracted edges, recount support, and
+    delete edges left with no supporting chunk."""
+    for rtype in SIGNATURES:
+        tx.run(
+            f"MATCH ()-[r:{rtype}]->() "
+            "WHERE any(c IN r.source_chunk_ids WHERE c STARTS WITH $prefix) "
+            "SET r.source_chunk_ids = [c IN r.source_chunk_ids WHERE NOT c STARTS WITH $prefix] "
+            "SET r.support = size(r.source_chunk_ids) "
+            "WITH r WHERE r.support = 0 DELETE r",
+            prefix=prefix,
+        )
+
+
+def _drop_orphan_entities(tx) -> None:
+    for label in ENTITY_TYPES:
+        tx.run(f"MATCH (e:{label}) WHERE NOT (e)-[:MENTIONED_IN]->() DETACH DELETE e")
+
+
+def _drop_orphan_people(tx) -> None:
+    """Delete researchers and institutions that no paper refers to any more."""
+    tx.run("MATCH (r:Researcher) WHERE NOT (r)-[:AUTHORED]->() DETACH DELETE r")
+    tx.run("MATCH (i:Institution) WHERE NOT ()-[:AFFILIATED_WITH]->(i) DELETE i")
+
+
 class GraphStore:
     def __init__(self, driver: Driver, database: str):
         self._driver = driver
@@ -108,8 +143,12 @@ class GraphStore:
         return EmbeddingMeta(records[0]["model"], records[0]["dim"])
 
     def ensure_schema(self, meta: EmbeddingMeta) -> None:
-        self._run("CREATE CONSTRAINT paper_id IF NOT EXISTS FOR (p:Paper) REQUIRE p.id IS UNIQUE")
-        self._run("CREATE CONSTRAINT chunk_id IF NOT EXISTS FOR (c:Chunk) REQUIRE c.id IS UNIQUE")
+        """Unique-id constraints, the vector and full-text indexes, and the embedding config."""
+        for label in ("Chunk", *GRAPH_LABELS):
+            self._run(
+                f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS "
+                f"FOR (n:{label}) REQUIRE n.id IS UNIQUE"
+            )
         # Index options do not accept parameters; the dimension is a validated int.
         dim = int(meta.dimension)
         self._run(
@@ -128,13 +167,6 @@ class GraphStore:
             model=meta.model,
             dim=dim,
         )
-
-    def ensure_graph_constraints(self) -> None:
-        for label in ("Paper", "Researcher", "Institution", *ENTITY_TYPES):
-            name = f"{label.lower()}_id"
-            self._run(
-                f"CREATE CONSTRAINT {name} IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE"
-            )
 
     def drop_embeddings(self) -> None:
         """Remove all chunks and the vector index, for a switch of embedding model."""
@@ -244,12 +276,7 @@ class GraphStore:
 
         def work(tx):
             tx.run("MATCH (p:Paper {id: $pid})<-[r:AUTHORED]-() DELETE r", pid=paper_id)
-            tx.run(
-                "MATCH ()-[aw:AFFILIATED_WITH]->() WHERE $pid IN aw.papers "
-                "SET aw.papers = [x IN aw.papers WHERE x <> $pid] "
-                "WITH aw WHERE size(aw.papers) = 0 DELETE aw",
-                pid=paper_id,
-            )
+            _unlink_affiliations(tx, paper_id)
             if meta is None:
                 tx.run(
                     "MERGE (p:Paper {id: $pid}) SET p.metadata_status = 'not_found'",
@@ -281,9 +308,7 @@ class GraphStore:
                     pid=paper_id,
                     authors=meta["authors"],
                 )
-            # Drop researchers and institutions that no paper refers to any more.
-            tx.run("MATCH (r:Researcher) WHERE NOT (r)-[:AUTHORED]->() DETACH DELETE r")
-            tx.run("MATCH (i:Institution) WHERE NOT ()-[:AFFILIATED_WITH]->(i) DELETE i")
+            _drop_orphan_people(tx)
 
         with self._driver.session(database=self._db) as session:
             session.execute_write(work)
@@ -293,28 +318,12 @@ class GraphStore:
         prefix = f"{paper_id}:"
 
         def work(tx):
-            for rtype in SIGNATURES:
-                tx.run(
-                    f"MATCH ()-[r:{rtype}]->() "
-                    "WHERE any(c IN r.source_chunk_ids WHERE c STARTS WITH $prefix) "
-                    "SET r.source_chunk_ids = "
-                    "[c IN r.source_chunk_ids WHERE NOT c STARTS WITH $prefix] "
-                    "SET r.support = size(r.source_chunk_ids) "
-                    "WITH r WHERE r.support = 0 DELETE r",
-                    prefix=prefix,
-                )
-            tx.run(
-                "MATCH ()-[aw:AFFILIATED_WITH]->() WHERE $pid IN aw.papers "
-                "SET aw.papers = [x IN aw.papers WHERE x <> $pid] "
-                "WITH aw WHERE size(aw.papers) = 0 DELETE aw",
-                pid=paper_id,
-            )
+            _prune_chunk_refs(tx, prefix)
+            _unlink_affiliations(tx, paper_id)
             tx.run("MATCH (:Paper {id: $pid})<-[:PART_OF]-(c:Chunk) DETACH DELETE c", pid=paper_id)
             tx.run("MATCH (p:Paper {id: $pid}) DETACH DELETE p", pid=paper_id)
-            for label in ENTITY_TYPES:
-                tx.run(f"MATCH (e:{label}) WHERE NOT (e)-[:MENTIONED_IN]->() DETACH DELETE e")
-            tx.run("MATCH (r:Researcher) WHERE NOT (r)-[:AUTHORED]->() DETACH DELETE r")
-            tx.run("MATCH (i:Institution) WHERE NOT ()-[:AFFILIATED_WITH]->(i) DELETE i")
+            _drop_orphan_entities(tx)
+            _drop_orphan_people(tx)
 
         with self._driver.session(database=self._db) as session:
             session.execute_write(work)
@@ -391,15 +400,7 @@ class GraphStore:
                 rels[r["type"]].setdefault(key, set()).add(x["chunk_id"])
 
         def work(tx):
-            for rtype in SIGNATURES:
-                tx.run(
-                    f"MATCH ()-[r:{rtype}]->() "
-                    "WHERE any(c IN r.source_chunk_ids WHERE c STARTS WITH $prefix) "
-                    "SET r.source_chunk_ids = "
-                    "[c IN r.source_chunk_ids WHERE NOT c STARTS WITH $prefix] "
-                    "WITH r WHERE size(r.source_chunk_ids) = 0 DELETE r",
-                    prefix=prefix,
-                )
+            _prune_chunk_refs(tx, prefix)
             tx.run(
                 "MATCH ()-[m:MENTIONED_IN]->(:Chunk)-[:PART_OF]->(:Paper {id: $pid}) DELETE m",
                 pid=paper_id,
@@ -427,8 +428,7 @@ class GraphStore:
                 "UNWIND $rows AS row MATCH (c:Chunk {id: row.id}) SET c.extracted_by = row.model",
                 rows=[{"id": cid, "model": m} for cid, m in sorted(extracted_by.items())],
             )
-            for label in ENTITY_TYPES:
-                tx.run(f"MATCH (e:{label}) WHERE NOT (e)-[:MENTIONED_IN]->() DETACH DELETE e")
+            _drop_orphan_entities(tx)
             tx.run(
                 "MATCH (p:Paper {id: $pid}) SET p.extract_fp = $fp", pid=paper_id, fp=fingerprint
             )
