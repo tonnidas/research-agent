@@ -7,7 +7,7 @@ from streamlit.testing.v1 import AppTest
 from test_api import LOCAL, services
 
 from research_agent.api.app import create_app
-from research_agent.ui.client import ApiClient, ApiError, check_api_url
+from research_agent.ui.client import ApiClient, ApiError
 from research_agent.workspace import Workspace
 
 APP = str(Path(__file__).parents[1] / "src" / "research_agent" / "ui" / "streamlit_app.py")
@@ -39,14 +39,6 @@ def app_with(api) -> AppTest:
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["client"] = api
     return at.run()
-
-
-def test_api_url_must_be_loopback():
-    assert check_api_url("http://127.0.0.1:8000/") == "http://127.0.0.1:8000"
-    assert check_api_url("http://localhost:9000") == "http://localhost:9000"
-    for bad in ("http://10.0.0.5:8000", "http://example.com", "file:///etc/passwd"):
-        with pytest.raises(ValueError):
-            check_api_url(bad)
 
 
 def test_client_raises_api_errors(api):

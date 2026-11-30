@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import signal
 import socket
 import subprocess
@@ -33,7 +32,7 @@ from .mcp_server import build_server
 from .models import ModelError, chat_model, embedder
 from .retrieval.search import Search
 from .tools import open_corpus
-from .ui.client import API_ENV
+from .ui.client import API_HOST, API_PORT
 from .workspace import REPO_ROOT, Workspace, current_workspace
 
 app = typer.Typer(
@@ -44,8 +43,6 @@ app = typer.Typer(
 console = Console()
 
 
-API_HOST = "127.0.0.1"
-API_PORT = 8000
 UI_PORT = 8501
 
 
@@ -301,8 +298,7 @@ def serve() -> None:
         "--server.headless", "true",
         "--browser.gatherUsageStats", "false",
     ]  # fmt: skip
-    env = {**os.environ, API_ENV: f"http://{API_HOST}:{API_PORT}"}
-    ui = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    ui = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     def forward() -> None:
         for line in ui.stdout:

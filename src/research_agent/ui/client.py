@@ -2,32 +2,21 @@
 
 from __future__ import annotations
 
-import os
-from urllib.parse import urlsplit
-
 import httpx
 
-DEFAULT_API = "http://127.0.0.1:8000"
-API_ENV = "RESEARCH_AGENT_API"
-LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# serve starts the API here; the API has no login, so it stays on loopback.
+API_HOST = "127.0.0.1"
+API_PORT = 8000
 
 
 class ApiError(Exception):
     pass
 
 
-def check_api_url(url: str) -> str:
-    """The API has no login, so the UIs only talk to a loopback address."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or parts.hostname not in LOCAL_HOSTS:
-        raise ValueError(f"API URL must be http://127.0.0.1:<port> or localhost, got {url!r}")
-    return url.rstrip("/")
-
-
 class ApiClient:
     def __init__(self, base_url: str | None = None, http: httpx.Client | None = None):
         """http lets tests pass FastAPI's TestClient, which is an httpx.Client."""
-        self.base_url = check_api_url(base_url or os.environ.get(API_ENV, DEFAULT_API))
+        self.base_url = base_url or f"http://{API_HOST}:{API_PORT}"
         # Agent turns make several tool and model calls, so allow a long read.
         timeout = httpx.Timeout(10, read=300)
         self.http = http or httpx.Client(base_url=self.base_url, timeout=timeout)
