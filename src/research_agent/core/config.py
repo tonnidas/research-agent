@@ -44,6 +44,9 @@ class Models(_Strict):
         return {name: getattr(self, name) for name in type(self).model_fields}
 
 
+# serve starts the API here; the API has no login, so it stays on loopback.
+API_HOST = "127.0.0.1"
+API_PORT = 8000
 # Fixed by docker-compose.yml (NEO4J_AUTH=neo4j/${NEO4J_PASSWORD}); Community has one database.
 NEO4J_USER = "neo4j"
 NEO4J_PASSWORD_ENV = "NEO4J_PASSWORD"

@@ -8,7 +8,7 @@ from test_api import LOCAL, services
 
 from research_agent.api.app import create_app
 from research_agent.core.workspace import Workspace
-from research_agent.ui.client import ApiClient, ApiError
+from research_agent.ui.streamlit_app import ApiError, call
 
 APP = str(Path(__file__).parents[1] / "src" / "research_agent" / "ui" / "streamlit_app.py")
 
@@ -32,7 +32,7 @@ def ws(tmp_path):
 
 @pytest.fixture
 def api(ws):
-    return ApiClient(LOCAL, http=TestClient(create_app(services(ws)), base_url=LOCAL))
+    return TestClient(create_app(services(ws)), base_url=LOCAL)
 
 
 def app_with(api) -> AppTest:
@@ -43,7 +43,7 @@ def app_with(api) -> AppTest:
 
 def test_client_raises_api_errors(api):
     with pytest.raises(ApiError, match="404"):
-        api.chunk("missing")
+        call(api, "GET", "/chunks/missing")
 
 
 def test_library_page_is_read_only(api):
@@ -68,7 +68,7 @@ def test_chat_page_loads_the_history_and_archives_it(api):
     assert any("GRACE uses Cora" in m.value for m in again.markdown)
     next(b for b in again.button if b.label == "Archive chat history").click().run()
     assert not again.exception
-    assert api.chat_history() == []
+    assert call(api, "GET", "/chat")["turns"] == []
 
 
 def test_explore_page_finds_entity_and_reads_evidence(api):

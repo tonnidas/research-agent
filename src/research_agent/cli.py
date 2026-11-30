@@ -22,7 +22,7 @@ from rich.table import Table
 from .api.app import Services, create_app
 from .chat.mcp_server import build_server
 from .core.checks import check_config, check_data, run_checks
-from .core.config import ConfigError, load_config
+from .core.config import API_HOST, API_PORT, ConfigError, load_config
 from .core.db import GraphStore, StoreError
 from .core.models import ModelError, chat_model, embedder
 from .core.workspace import REPO_ROOT, Workspace, current_workspace
@@ -33,7 +33,6 @@ from .ingest.run import STAGES, BuildError, paper_statuses, section_kind_counts
 from .ingest.run import ingest as run_ingest
 from .retrieval.corpus import open_corpus
 from .retrieval.search import Search
-from .ui.client import API_HOST, API_PORT
 
 app = typer.Typer(
     help="Agentic GraphRAG research assistant over the PDFs in data/corpus/.",
