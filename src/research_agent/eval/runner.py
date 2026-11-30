@@ -12,11 +12,11 @@ from pathlib import Path
 
 from langchain_core.language_models import BaseChatModel
 
-from ..answer import ask
 from ..core.config import Config
 from ..core.db import GraphStore
 from ..core.models import Embedder, model_id
 from ..core.workspace import Workspace
+from ..retrieval.answer import ask
 from ..retrieval.search import Search
 from .dataset import Question, load_questions, resolve_gold
 from .extraction import duplicate_rate, load_gold_edges, score_extraction

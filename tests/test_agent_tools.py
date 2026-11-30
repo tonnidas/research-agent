@@ -1,11 +1,11 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from test_tools import Emb, Store
+from test_corpus import Emb, Store
 
 import research_agent.agent_tools as at
-from research_agent import tools
 from research_agent.agent_tools import FORCE_ANSWER, MAX_TOOL_CALLS, SEARCH_PAPERS, SyncAgent
-from research_agent.answer import AnswerResult, Citation
+from research_agent.retrieval.answer import AnswerResult, Citation
+from research_agent.retrieval.corpus import Corpus
 from research_agent.retrieval.search import Search
 
 
@@ -39,7 +39,7 @@ def make_agent():
 
     def make(*replies, research=unexpected):
         llm = ScriptedChat(*replies)
-        corpus = tools.Corpus(Store(), Emb(), Search())
+        corpus = Corpus(Store(), Emb(), Search())
         agent = SyncAgent(llm, "fake/llm", corpus, research)
         opened.append(agent)
         return agent, llm

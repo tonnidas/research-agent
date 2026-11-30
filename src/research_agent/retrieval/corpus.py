@@ -11,12 +11,12 @@ import difflib
 import re
 from dataclasses import dataclass
 
-from .core.config import Config
-from .core.db import ChunkHit, GraphStore, to_jsonable
-from .core.models import Embedder, embedder
-from .retrieval.evidence import pages
-from .retrieval.graph import graph_retrieve, norm, safe_cypher
-from .retrieval.search import Search
+from ..core.config import Config
+from ..core.db import ChunkHit, GraphStore, to_jsonable
+from ..core.models import Embedder, embedder
+from .evidence import pages
+from .graph import graph_retrieve, norm, safe_cypher
+from .search import Search
 
 MAX_K = 20
 MAX_ROWS = 50

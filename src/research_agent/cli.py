@@ -31,8 +31,8 @@ from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .ingest.run import STAGES, BuildError, paper_statuses, section_kind_counts
 from .ingest.run import ingest as run_ingest
 from .mcp_server import build_server
+from .retrieval.corpus import open_corpus
 from .retrieval.search import Search
-from .tools import open_corpus
 from .ui.client import API_HOST, API_PORT
 
 app = typer.Typer(

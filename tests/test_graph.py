@@ -2,6 +2,7 @@ import pytest
 from conftest import FakeLLM
 
 from research_agent.core.db import ChunkHit
+from research_agent.retrieval.corpus import match_entity, neighborhood
 from research_agent.retrieval.graph import (
     _Cypher,
     answer_label,
@@ -11,7 +12,6 @@ from research_agent.retrieval.graph import (
     safe_cypher,
     score_path,
 )
-from research_agent.tools import match_entity, neighborhood
 
 CATALOG = [
     {"label": "Method", "id": "gat", "name": "GAT", "aliases": ["GAT", "Graph Attention Networks"]},

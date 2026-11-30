@@ -24,7 +24,6 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .. import tools
 from ..agent_tools import SyncAgent, make_research
 from ..chat import ChatHistory
 from ..core.checks import run_checks
@@ -34,6 +33,7 @@ from ..core.models import ModelError, chat_model, model_id
 from ..core.workspace import Workspace
 from ..ingest.run import BuildError, paper_statuses
 from ..ingest.run import ingest as run_ingest
+from ..retrieval.corpus import Corpus, find_entity, get_neighborhood, get_passage, open_corpus
 from .jobs import JobBusy, JobOut, Jobs
 
 # Bedrock errors, such as an expired AWS token.
@@ -53,7 +53,7 @@ class Services:
     ws: Workspace
     config: Config
     # Store, embedder, and search, shared by every route and the chat agent.
-    corpus: tools.Corpus | None = None
+    corpus: Corpus | None = None
     # The chat agent (agent_tools.SyncAgent): anything with ask(message, history).
     agent: object | None = None
     checks: Callable[[Config], list] = run_checks
@@ -67,9 +67,9 @@ class Services:
         # The chat history all clients share, data/chat.json.
         self.history = ChatHistory(self.ws.chat_path)
 
-    def get_corpus(self) -> tools.Corpus:
+    def get_corpus(self) -> Corpus:
         if self.corpus is None:
-            self.corpus = tools.open_corpus(self.config)
+            self.corpus = open_corpus(self.config)
         return self.corpus
 
     def get_agent(self):
@@ -99,7 +99,7 @@ def create_app(services: Services) -> FastAPI:
     app = FastAPI(title="research_agent", version="0.1", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
 
-    def corpus() -> tools.Corpus:
+    def corpus() -> Corpus:
         try:
             return s.get_corpus()
         except (StoreError, ModelError) as e:
@@ -182,14 +182,14 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/entities/search")
     def entity_search(q: str = Query(min_length=1, max_length=200)) -> dict:
-        return tools.find_entity(corpus(), q)
+        return find_entity(corpus(), q)
 
     @app.get("/entities/{entity_id}/neighborhood")
     def entity_neighborhood(
         entity_id: str, label: str = Query(...), hops: int = Query(1, ge=1, le=3)
     ) -> dict:
         try:
-            return tools.get_neighborhood(corpus(), entity_id, label, hops)
+            return get_neighborhood(corpus(), entity_id, label, hops)
         except ValueError as e:
             raise HTTPException(404, str(e)) from e
 
@@ -197,7 +197,7 @@ def create_app(services: Services) -> FastAPI:
     def chunk(chunk_id: str) -> dict:
         """The passage, as the MCP get_passage tool returns it."""
         try:
-            return tools.get_passage(corpus(), chunk_id)
+            return get_passage(corpus(), chunk_id)
         except ValueError as e:
             raise HTTPException(404, str(e)) from e
 

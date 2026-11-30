@@ -36,12 +36,12 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import BaseModel, Field
 
-from . import tools
-from .answer import NOT_SUPPORTED, AnswerResult, Citation, ask
 from .core.config import Config
 from .core.db import ChunkHit
 from .core.models import chat_model, model_id
 from .mcp_server import build_server
+from .retrieval.answer import NOT_SUPPORTED, AnswerResult, Citation, ask
+from .retrieval.corpus import Corpus
 
 # Tool calls the agent may make in one turn; after that it must answer.
 MAX_TOOL_CALLS = 6
@@ -434,7 +434,7 @@ class SyncAgent:
         self,
         llm: BaseChatModel,
         llm_id: str,
-        corpus: tools.Corpus,
+        corpus: Corpus,
         research: Callable[[str], AnswerResult],
     ):
         self._loop = asyncio.new_event_loop()
@@ -457,7 +457,7 @@ class SyncAgent:
             self._loop.close()
 
 
-def make_research(config: Config, corpus: tools.Corpus) -> Callable[[str], AnswerResult]:
+def make_research(config: Config, corpus: Corpus) -> Callable[[str], AnswerResult]:
     """search_papers: the adaptive strategy (retrieval, then the answer step)."""
     answer_llm = chat_model(config, "answer")
     agent_llm = chat_model(config, "agent")

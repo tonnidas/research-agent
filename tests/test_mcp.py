@@ -3,10 +3,10 @@ import asyncio
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
-from test_tools import Emb, Store
+from test_corpus import Emb, Store
 
-from research_agent import tools
 from research_agent.mcp_server import build_server
+from research_agent.retrieval.corpus import Corpus
 from research_agent.retrieval.search import Search
 
 TOOLS = {
@@ -24,7 +24,7 @@ TOOLS = {
 
 @pytest.fixture
 def server():
-    return build_server(tools.Corpus(Store(), Emb(), Search()))
+    return build_server(Corpus(Store(), Emb(), Search()))
 
 
 def call(server, tool, **args):

@@ -1,8 +1,8 @@
 import pytest
 from test_graph import GraphStoreFake
 
-from research_agent import tools
 from research_agent.core.db import ChunkHit
+from research_agent.retrieval import corpus
 from research_agent.retrieval.search import Search
 
 
@@ -47,68 +47,68 @@ class Emb:
 
 
 @pytest.fixture
-def corpus():
-    return tools.Corpus(Store(), Emb(), Search())
+def c():
+    return corpus.Corpus(Store(), Emb(), Search())
 
 
-def test_search_passages_fuses_and_caps_k(corpus):
-    out = tools.search_passages(corpus, "false negatives", k=100)
+def test_search_passages_fuses_and_caps_k(c):
+    out = corpus.search_passages(c, "false negatives", k=100)
     # p1:1:0 is in both the vector and keyword lists, so it ranks first.
     assert [p["chunk_id"] for p in out["passages"]] == ["p1:1:0", "p1:5:0"]
     assert out["passages"][0]["pages"] == "pp. 2-3"
 
 
-def test_search_graph_uses_templates_only(corpus):
-    out = tools.search_graph(corpus, "Which datasets evaluate methods for false negatives?")
+def test_search_graph_uses_templates_only(c):
+    out = corpus.search_graph(c, "Which datasets evaluate methods for false negatives?")
     assert out["linked_entities"][0]["id"] == "false-negatives"
     assert "p1:5:0" in {p["chunk_id"] for p in out["passages"]}
     assert any("EVALUATED_ON" in f["text"] for f in out["facts"])
-    empty = tools.search_graph(corpus, "What do papers say about training cost?")
+    empty = corpus.search_graph(c, "What do papers say about training cost?")
     assert empty["passages"] == [] and empty["note"].startswith("No entity")
-    assert corpus.store.read_queries == []  # no Text2Cypher inside the tool
+    assert c.store.read_queries == []  # no Text2Cypher inside the tool
 
 
-def test_run_cypher_is_read_only_and_returns_rows(corpus):
-    out = tools.run_cypher(corpus, "MATCH (d:Dataset) RETURN d.name AS name")
+def test_run_cypher_is_read_only_and_returns_rows(c):
+    out = corpus.run_cypher(c, "MATCH (d:Dataset) RETURN d.name AS name")
     assert out["rows"] == [{"name": "Cora", "n": 3}]
     assert out["cypher"].endswith("LIMIT 50")
     for bad in ("MATCH (n) DETACH DELETE n", "CALL db.labels()", "MATCH (n) RETURN n; MATCH (m)"):
         with pytest.raises(ValueError):
-            tools.run_cypher(corpus, bad)
+            corpus.run_cypher(c, bad)
 
 
-def test_run_cypher_rejects_unknown_types_and_labels(corpus):
+def test_run_cypher_rejects_unknown_types_and_labels(c):
     with pytest.raises(ValueError, match=r"EVALUATES_ON.*valid types"):
-        tools.run_cypher(corpus, "MATCH (p:Paper)-[:EVALUATES_ON]->(d:Dataset) RETURN p")
+        corpus.run_cypher(c, "MATCH (p:Paper)-[:EVALUATES_ON]->(d:Dataset) RETURN p")
     with pytest.raises(ValueError, match="Datasets"):
-        tools.run_cypher(corpus, "MATCH (d:Datasets) RETURN d")
+        corpus.run_cypher(c, "MATCH (d:Datasets) RETURN d")
     ok = "MATCH p = (:Paper)-[r:EVALUATED_ON*1..2]->(d:Dataset {name: 'Cora'}) RETURN p"
-    assert tools.run_cypher(corpus, ok)["count"] == 1
-    assert tools.run_cypher(corpus, "MATCH (c:Chunk)-[:PART_OF]->(:Paper) RETURN c")["count"] == 1
+    assert corpus.run_cypher(c, ok)["count"] == 1
+    assert corpus.run_cypher(c, "MATCH (c:Chunk)-[:PART_OF]->(:Paper) RETURN c")["count"] == 1
 
 
-def test_graph_schema_lists_patterns_and_properties(corpus):
-    out = tools.graph_schema(corpus)
+def test_graph_schema_lists_patterns_and_properties(c):
+    out = corpus.graph_schema(c)
     assert out["patterns"][0] == "(:Paper)-[:EVALUATED_ON]->(:Dataset)"
     assert "(:Chunk)-[:PART_OF]->(:Paper)" in out["patterns"]
     assert "source_chunk_ids" in out["properties"]["extracted relationships"]
 
 
-def test_get_passage_with_context(corpus):
-    out = tools.get_passage(corpus, "p1:1:0", context=1)
+def test_get_passage_with_context(c):
+    out = corpus.get_passage(c, "p1:1:0", context=1)
     assert out["text"] == "text of p1:1:0" and "score" not in out
     assert out["before"] == "text of p1:0:0" and out["after"] is None
     with pytest.raises(ValueError, match="no passage"):
-        tools.get_passage(corpus, "nope:0:0")
+        corpus.get_passage(c, "nope:0:0")
 
 
-def test_papers_entities_and_neighborhood(corpus):
-    assert tools.list_papers(corpus)["papers"][0]["id"] == "p1"
-    assert tools.get_paper(corpus, "p1")["title"] == "ProGCL paper"
+def test_papers_entities_and_neighborhood(c):
+    assert corpus.list_papers(c)["papers"][0]["id"] == "p1"
+    assert corpus.get_paper(c, "p1")["title"] == "ProGCL paper"
     with pytest.raises(ValueError, match="list_papers"):
-        tools.get_paper(corpus, "p9")
-    assert tools.find_entity(corpus, "false negatives")["match"]["id"] == "false-negatives"
-    nb = tools.get_neighborhood(corpus, "false-negatives", "Problem")
+        corpus.get_paper(c, "p9")
+    assert corpus.find_entity(c, "false negatives")["match"]["id"] == "false-negatives"
+    nb = corpus.get_neighborhood(c, "false-negatives", "Problem")
     assert nb["edges"] and all("chunk_ids" in e for e in nb["edges"])
     with pytest.raises(ValueError, match="find_entity"):
-        tools.get_neighborhood(corpus, "nope", "Method")
+        corpus.get_neighborhood(c, "nope", "Method")

@@ -6,14 +6,14 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
-from research_agent import tools
-from research_agent.answer import AnswerResult, Citation
 from research_agent.api.app import Services, create_app
 from research_agent.core.checks import CheckResult
 from research_agent.core.config import Config
 from research_agent.core.db import ChunkHit
 from research_agent.core.workspace import Workspace
 from research_agent.ingest.run import BuildReport
+from research_agent.retrieval.answer import AnswerResult, Citation
+from research_agent.retrieval.corpus import Corpus
 
 LOCAL = "http://127.0.0.1:8000"
 PDF = b"%PDF-1.4\n%fake\n"
@@ -79,7 +79,7 @@ def ws(tmp_path):
 
 def services(ws, **kw):
     defaults = dict(
-        corpus=tools.Corpus(Store(), None, None),
+        corpus=Corpus(Store(), None, None),
         agent=Agent(),
         checks=lambda c: [CheckResult("Neo4j", "ok", "fake")],
         ingest=lambda ws, config, on_file: BuildReport(files=0),
