@@ -30,7 +30,6 @@ chunking:
   overlap_tokens: 50
 retrieval:
   top_k: 8
-  keyword: true
   reranker:
     provider: bedrock
     model: cohere.rerank-v3-5:0

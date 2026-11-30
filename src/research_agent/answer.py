@@ -191,7 +191,7 @@ def ask(
 
     agent_llm is the agent role's model: it writes Text2Cypher queries for the graph
     strategies and runs agent_pipeline. Without it, graph retrieval uses templates only.
-    search sets keyword search and reranking (default: keyword on, no reranker).
+    search sets reranking (default: no reranker).
     """
     search = search or Search()
     t0 = time.perf_counter()

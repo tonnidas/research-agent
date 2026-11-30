@@ -114,8 +114,6 @@ class RerankerRef(_Strict):
 
 class Retrieval(_Strict):
     top_k: int = Field(8, gt=0)
-    # Merge Lucene keyword (BM25) search with vector search.
-    keyword: bool = True
     # Optional reranker. Each strategy then gathers `candidates` passages, the reranker
     # reorders them, and the top_k go to the answer step.
     reranker: RerankerRef | None = None

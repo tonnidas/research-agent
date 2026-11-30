@@ -161,7 +161,7 @@ What happens, step by step, for each command. Paths are relative to the repo roo
      - `extractor`: extracts entities and relationships during ingest, and confirms entity merges.
      - `judge`: scores answers in eval; best a different model from `answer`.
      - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
-   - **Retrieval:** `top_k` (passages sent to the answer model), `keyword` (BM25 on or off), `reranker` (a Bedrock rerank model with its `region`, or remove it), and `candidates` (passages gathered before reranking).
+   - **Retrieval:** `top_k` (passages sent to the answer model), `reranker` (a Bedrock rerank model with its `region`, or remove it), and `candidates` (passages gathered before reranking).
    - **Build:** `chunking` (passage size and overlap), `extraction` (on or off, and which section kinds), `resolution` (on or off, similarity threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
    - **Neo4j:** `uri`, `user`, `database`, and `password_env` (the `.env` variable that holds the password).
 

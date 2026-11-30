@@ -63,24 +63,21 @@ def make_reranker(config: Config) -> Reranker | None:
 class Search:
     """How passages are found and ordered; built once from config."""
 
-    keyword: bool = True
     reranker: Reranker | None = None
     candidates: int = 50
 
     @classmethod
     def from_config(cls, config: Config) -> Search:
         r = config.retrieval
-        return cls(r.keyword, make_reranker(config), r.candidates)
+        return cls(make_reranker(config), r.candidates)
 
     def pool(self, top_k: int) -> int:
         """Passages to gather per list before the final cut."""
         return self.candidates if self.reranker else top_k
 
     def passages(self, store: GraphStore, emb: Embedder, query: str, k: int) -> list[ChunkHit]:
-        """Top k passages by vector search, merged with keyword search when enabled."""
+        """Top k passages by vector search merged with keyword (BM25) search."""
         vector = store.vector_search(emb.embed_query(query), k)
-        if not self.keyword:
-            return vector
         fused, _ = rrf({"vector": vector, "keyword": store.text_search(query, k)}, k)
         return fused
 
@@ -94,7 +91,6 @@ class Search:
 
     def describe(self) -> dict:
         return {
-            "keyword": self.keyword,
             "reranker": self.reranker.id if self.reranker else None,
             "candidates": self.candidates if self.reranker else None,
         }

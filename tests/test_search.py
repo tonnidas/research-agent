@@ -43,17 +43,10 @@ class Reranker:
 
 def test_keyword_search_is_fused_with_vector():
     store = Store()
-    hits = Search(keyword=True).passages(store, Emb(), "q", 3)
+    hits = Search().passages(store, Emb(), "q", 3)
     assert store.calls == [("vector", 3), ("keyword", 3)]
     # b is in both lists, so it ranks first.
     assert [h.id for h in hits] == ["b:1:0", "a:1:0", "c:1:0"]
-
-
-def test_keyword_off_uses_vector_only():
-    store = Store()
-    hits = Search(keyword=False).passages(store, Emb(), "q", 3)
-    assert store.calls == [("vector", 3)]
-    assert [h.id for h in hits] == ["a:1:0", "b:1:0"]
 
 
 def test_rank_without_reranker_keeps_order():
