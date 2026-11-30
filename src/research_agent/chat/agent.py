@@ -39,9 +39,9 @@ from pydantic import BaseModel, Field
 from ..core.config import Config
 from ..core.db import ChunkHit
 from ..core.models import chat_model, model_id
+from ..mcp_server import build_server
 from ..retrieval.answer import NOT_SUPPORTED, AnswerResult, Citation, ask
 from ..retrieval.corpus import Corpus
-from .mcp_server import build_server
 
 # Tool calls the agent may make in one turn; after that it must answer.
 MAX_TOOL_CALLS = 6

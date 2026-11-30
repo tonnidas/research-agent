@@ -19,8 +19,7 @@ from rich.console import Console as RichConsole
 from rich.markup import escape
 from rich.table import Table
 
-from .api.app import Services, create_app
-from .chat.mcp_server import build_server
+from .api_server import Services, create_app
 from .core.checks import check_config, check_data, run_checks
 from .core.config import API_HOST, API_PORT, ConfigError, load_config
 from .core.db import GraphStore, StoreError
@@ -31,6 +30,7 @@ from .eval.report import extraction_line, summary_lines
 from .eval.runner import IMPLEMENTED_STRATEGIES, run_eval
 from .ingest.run import STAGES, BuildError, paper_statuses, section_kind_counts
 from .ingest.run import ingest as run_ingest
+from .mcp_server import build_server
 from .retrieval.corpus import open_corpus
 from .retrieval.search import Search
 
@@ -286,7 +286,7 @@ def serve() -> None:
     console.print(
         f"API: http://{API_HOST}:{API_PORT} (docs at /docs)\nUI:  http://{API_HOST}:{UI_PORT}"
     )
-    app_file = Path(__file__).parent / "ui" / "streamlit_app.py"
+    app_file = Path(__file__).parent / "streamlit_app.py"
     # Streamlit binds every interface unless told otherwise. -P keeps the current
     # directory off sys.path: from the repo root, research_agent.py would shadow the
     # research_agent package.

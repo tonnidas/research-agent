@@ -22,15 +22,15 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Body, FastAPI, HTTPException, Query
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from ..chat.agent import SyncAgent, make_research
-from ..chat.history import ChatHistory
-from ..core.checks import run_checks
-from ..core.config import Config
-from ..core.db import StoreError
-from ..core.models import ModelError, chat_model, model_id
-from ..core.workspace import Workspace
-from ..ingest.run import paper_statuses
-from ..retrieval.corpus import Corpus, find_entity, get_neighborhood, get_passage, open_corpus
+from .chat.agent import SyncAgent, make_research
+from .chat.history import ChatHistory
+from .core.checks import run_checks
+from .core.config import Config
+from .core.db import StoreError
+from .core.models import ModelError, chat_model, model_id
+from .core.workspace import Workspace
+from .ingest.run import paper_statuses
+from .retrieval.corpus import Corpus, find_entity, get_neighborhood, get_passage, open_corpus
 
 # Bedrock errors, such as an expired AWS token.
 PROVIDER_ERRORS = (BotoCoreError, ClientError)

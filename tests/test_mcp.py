@@ -5,7 +5,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from test_corpus import Emb, Store
 
-from research_agent.chat.mcp_server import build_server
+from research_agent.mcp_server import build_server
 from research_agent.retrieval.corpus import Corpus
 from research_agent.retrieval.search import Search
 

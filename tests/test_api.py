@@ -4,7 +4,7 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
-from research_agent.api.app import Services, create_app
+from research_agent.api_server import Services, create_app
 from research_agent.core.checks import CheckResult
 from research_agent.core.config import Config
 from research_agent.core.db import ChunkHit

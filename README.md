@@ -22,13 +22,14 @@ research_agent/
 ├── docker-compose.yml     # Neo4j
 ├── src/research_agent/
 │   ├── cli.py             # every command
+│   ├── api_server.py      # FastAPI service for the web UI (read-only for the corpus and Neo4j)
+│   ├── streamlit_app.py   # Streamlit web UI
+│   ├── mcp_server.py      # MCP server over stdio, for MCP clients
 │   ├── core/              # config, models, Neo4j store and graph schema, data paths, preflight checks
 │   ├── ingest/            # parse, chunk, metadata, extract, resolve, the build manifest, run
 │   ├── retrieval/         # passage and graph search, adaptive strategy, answer step, corpus read functions
-│   ├── chat/              # chat agent, chat history (data/chat.json), MCP server
-│   ├── eval/              # benchmark and report
-│   ├── api/               # FastAPI service for the web UI (read-only for the corpus and Neo4j)
-│   └── ui/                # Streamlit app
+│   ├── chat/              # chat agent, chat history (data/chat.json)
+│   └── eval/              # benchmark and report
 ├── tests/
 └── data/                  # everything local (not in git)
     ├── corpus/            # your PDFs
@@ -232,7 +233,7 @@ Each command has its own section below, step by step. Paths are relative to the 
    ```
 
 2. The client starts `research_agent.py mcp` as a subprocess over stdio (no network port) and lists its tools.
-3. The client's model decides which tools to call and writes the answer itself; the server never answers. Every tool is read-only and returns JSON. The logic lives in `retrieval/corpus.py`; `chat/mcp_server.py` only registers it.
+3. The client's model decides which tools to call and writes the answer itself; the server never answers. Every tool is read-only and returns JSON. The logic lives in `retrieval/corpus.py`; `mcp_server.py` only registers it.
    - `search_passages(query, k)`: Strategies step 1's passage search (Neo4j vector index + full-text BM25, merged by RRF), then Cohere rerank to `k` (max 20).
    - `search_graph(question, k)`: Strategies step 1's graph search with path templates only, then rerank. If the question names no entity in the graph, it returns nothing with a note; there is no Text2Cypher inside the server.
    - `graph_schema()`: relationship patterns read from Neo4j, plus properties and Cypher rules, for the client to write its own query.

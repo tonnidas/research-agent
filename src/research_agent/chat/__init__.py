@@ -1,1 +1,1 @@
-"""The chat agent, its saved history, and the MCP server that serves the corpus tools."""
+"""The chat agent and its saved history."""

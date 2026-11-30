@@ -6,11 +6,11 @@ from fastapi.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 from test_api import LOCAL, services
 
-from research_agent.api.app import create_app
+from research_agent.api_server import create_app
 from research_agent.core.workspace import Workspace
-from research_agent.ui.streamlit_app import ApiError, call
+from research_agent.streamlit_app import ApiError, call
 
-APP = str(Path(__file__).parents[1] / "src" / "research_agent" / "ui" / "streamlit_app.py")
+APP = str(Path(__file__).parents[1] / "src" / "research_agent" / "streamlit_app.py")
 
 
 @pytest.fixture
