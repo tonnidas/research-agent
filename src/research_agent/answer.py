@@ -104,6 +104,85 @@ def generate_answer(
     return {"text": text.strip(), "refused": refused, "usage": message.usage_metadata or {}}
 
 
+@dataclass
+class Retrieved:
+    """What a strategy found: the passages for the answer step, and its trace."""
+
+    hits: list[ChunkHit]
+    facts: list[str] = field(default_factory=list)  # graph facts for the answer prompt
+    paths: list[str] = field(default_factory=list)  # graph paths, for the result
+    retrieval: dict = field(default_factory=dict)  # trace["retrieval"]
+    agent: dict | None = None  # trace["agent"]: agent_pipeline's own LLM use
+
+
+def _vector(question, store, emb, top_k, search) -> Retrieved:
+    hits = search.rank(question, search.passages(store, emb, question, search.pool(top_k)), top_k)
+    return Retrieved(
+        hits,
+        retrieval={
+            "strategy": "vector",
+            "top_k": top_k,
+            "embedding_model": emb.id,
+            "search": search.describe(),
+            "hits": [{"chunk_id": h.id, "score": round(h.score, 4)} for h in hits],
+        },
+    )
+
+
+def _graph(question, store, emb, top_k, search, agent_llm, hybrid: bool) -> Retrieved:
+    """graph: graph search alone. hybrid: graph and passage search, merged by RRF."""
+    pool = search.pool(top_k)
+    # Without a reranker, hybrid draws twice as many candidates per side before fusing.
+    if hybrid and search.reranker is None:
+        pool = top_k * 2
+    g = graph_retrieve(store, question, pool, agent_llm)
+    ranks = None
+    if hybrid:
+        fused, ranks = rrf(
+            {"vector": search.passages(store, emb, question, pool), "graph": g.hits}, pool
+        )
+        hits = search.rank(question, fused, top_k)
+        ranks = {h.id: ranks[h.id] for h in hits}
+    else:
+        hits = search.rank(question, g.hits, top_k)
+    facts = render_facts(g.facts, hits)
+    retrieval = {
+        "strategy": "hybrid" if hybrid else "graph",
+        "top_k": top_k,
+        "linked_entities": [f"{x.label}:{x.name}" for x in g.linked],
+        "paths": g.paths,
+        "facts": facts,
+        "cypher": g.cypher,
+        "note": g.note,
+        "hits": [h.id for h in hits],
+        "search": search.describe(),
+    }
+    if ranks is not None:
+        retrieval["fusion"] = ranks
+        retrieval["embedding_model"] = emb.id
+    return Retrieved(hits, facts, g.paths, retrieval)
+
+
+def _pipeline(question, store, emb, top_k, search, agent_llm) -> Retrieved:
+    if agent_llm is None:
+        raise ValueError("agent_pipeline needs the agent model")
+    p = pipeline_retrieve(
+        question, store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search
+    )
+    # Even when the evidence check never passed, the answer model gets the best
+    # passages: it answers what they support or replies NOT_SUPPORTED.
+    agent = {"tokens": p.tokens, "evidence_enough": p.enough}
+    return Retrieved(p.hits, p.facts, p.paths, p.retrieval, agent)
+
+
+def _lightrag(question, store, top_k, lightrag) -> Retrieved:
+    # lightrag is a retrieval.lightrag.LightRAGIndex.
+    if lightrag is None:
+        raise ValueError("the lightrag strategy needs the LightRAG index")
+    hits, retrieval = lightrag.retrieve(store, question, top_k)
+    return Retrieved(hits, retrieval=retrieval)
+
+
 def ask(
     question: str,
     *,
@@ -117,99 +196,35 @@ def ask(
     search: Search | None = None,
     lightrag=None,
 ) -> AnswerResult:
-    """Retrieve with the given strategy and answer with citations.
+    """Retrieve with the given strategy, then the same answer and citation check for all.
 
     agent_llm is the agent role's model: it writes Text2Cypher queries for the graph
-    strategies and runs agent_pipeline. Without it, graph retrieval uses
-    templates only. search sets keyword search and reranking (default: keyword on,
-    no reranker).
+    strategies and runs agent_pipeline. Without it, graph retrieval uses templates only.
+    search sets keyword search and reranking (default: keyword on, no reranker).
     """
     search = search or Search()
-    if strategy == "lightrag":
-        # lightrag is a retrieval.lightrag.LightRAGIndex.
-        if lightrag is None:
-            raise ValueError("the lightrag strategy needs the LightRAG index")
-        t0 = time.perf_counter()
-        hits, retrieval = lightrag.retrieve(store, question, top_k)
-        t1 = time.perf_counter()
-        generated = generate_answer(question, hits, llm)
-        trace = {
-            "retrieval": retrieval,
-            "llm": {"model": llm_id, "usage": generated["usage"]},
-            "seconds": {
-                "retrieval": round(t1 - t0, 2),
-                "answer": round(time.perf_counter() - t1, 2),
-            },
-        }
-        return finalize(question, strategy, hits, generated, trace, [])
-    if strategy == "agent_pipeline":
-        if agent_llm is None:
-            raise ValueError("agent_pipeline needs the agent model")
-        p = pipeline_retrieve(
-            question, store=store, emb=emb, agent_llm=agent_llm, top_k=top_k, search=search
-        )
-        # Even when the evidence check never passed, the answer model gets the best
-        # passages: it answers what they support or replies NOT_SUPPORTED.
-        t1 = time.perf_counter()
-        generated = generate_answer(question, p.hits, llm, p.facts)
-        trace = {
-            "retrieval": p.retrieval,
-            "agent": {"tokens": p.tokens, "evidence_enough": p.enough},
-            "llm": {"model": llm_id, "usage": generated["usage"]},
-            "seconds": {"retrieval": p.seconds, "answer": round(time.perf_counter() - t1, 2)},
-        }
-        return finalize(question, strategy, p.hits, generated, trace, p.paths)
     t0 = time.perf_counter()
-    facts: list[str] = []
-    paths: list[str] = []
-    pool = search.pool(top_k)
-    if strategy in ("graph", "hybrid"):
-        # Without a reranker, hybrid draws twice as many candidates per side before fusing.
-        if strategy == "hybrid" and search.reranker is None:
-            pool = top_k * 2
-        g = graph_retrieve(store, question, pool, agent_llm)
-        paths = g.paths
-        if strategy == "hybrid":
-            text_hits = search.passages(store, emb, question, pool)
-            fused, ranks = rrf({"vector": text_hits, "graph": g.hits}, pool)
-            hits = search.rank(question, fused, top_k)
-            ranks = {h.id: ranks[h.id] for h in hits}
-        else:
-            hits, ranks = search.rank(question, g.hits, top_k), None
-        facts = render_facts(g.facts, hits)
-        retrieval = {
-            "strategy": strategy,
-            "top_k": top_k,
-            "linked_entities": [f"{x.label}:{x.name}" for x in g.linked],
-            "paths": paths,
-            "facts": facts,
-            "cypher": g.cypher,
-            "note": g.note,
-            "hits": [h.id for h in hits],
-            "search": search.describe(),
-        }
-        if ranks is not None:
-            retrieval["fusion"] = ranks
-            retrieval["embedding_model"] = emb.id
+    if strategy == "vector":
+        r = _vector(question, store, emb, top_k, search)
+    elif strategy in ("graph", "hybrid"):
+        r = _graph(question, store, emb, top_k, search, agent_llm, strategy == "hybrid")
+    elif strategy == "agent_pipeline":
+        r = _pipeline(question, store, emb, top_k, search, agent_llm)
+    elif strategy == "lightrag":
+        r = _lightrag(question, store, top_k, lightrag)
     else:
-        hits = search.rank(question, search.passages(store, emb, question, pool), top_k)
-        retrieval = {
-            "strategy": "vector",
-            "top_k": top_k,
-            "embedding_model": emb.id,
-            "search": search.describe(),
-            "hits": [{"chunk_id": h.id, "score": round(h.score, 4)} for h in hits],
-        }
+        raise ValueError(f"unknown strategy {strategy!r}")
     t1 = time.perf_counter()
-    generated = generate_answer(question, hits, llm, facts)
-    t2 = time.perf_counter()
-
-    trace = {
-        "retrieval": retrieval,
-        "llm": {"model": llm_id, "usage": generated["usage"]},
-        "seconds": {"retrieval": round(t1 - t0, 2), "answer": round(t2 - t1, 2)},
+    generated = generate_answer(question, r.hits, llm, r.facts)
+    trace = {"retrieval": r.retrieval}
+    if r.agent is not None:
+        trace["agent"] = r.agent
+    trace["llm"] = {"model": llm_id, "usage": generated["usage"]}
+    trace["seconds"] = {
+        "retrieval": round(t1 - t0, 2),
+        "answer": round(time.perf_counter() - t1, 2),
     }
-    return finalize(question, strategy, hits, generated, trace, paths)
+    return finalize(question, strategy, r.hits, generated, trace, r.paths)
 
 
 def finalize(
