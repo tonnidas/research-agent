@@ -1,8 +1,9 @@
 """FastAPI service over the core package. Local, single-user, bound to 127.0.0.1 by `serve`.
 
-There is no login: only local processes can connect. LocalOnly still rejects requests
-whose Host or Origin is not local, so a web page open in the user's browser cannot
-drive the API (DNS rebinding, cross-site form posts).
+There is no login: only local processes can connect. TrustedHostMiddleware rejects a
+Host that is not loopback, which blocks DNS rebinding from a web page in the browser.
+Origin is not checked, so a cross-site page can still post to /documents and /ingest
+without reading the reply.
 """
 
 from __future__ import annotations
@@ -17,11 +18,10 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import tools
 from ..agent_tools import SyncAgent, make_research
@@ -44,34 +44,11 @@ try:  # Bedrock errors, such as an expired AWS token
 except ImportError:
     PROVIDER_ERRORS = ()
 
-LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# serve binds IPv4 only; TrustedHostMiddleware cannot parse a bracketed IPv6 Host.
+LOCAL_HOSTS = ["127.0.0.1", "localhost"]
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 PDF_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.pdf$")
 RUN_ID = re.compile(r"^\d{8}T\d{6}Z(-\d+)?$")
-
-
-class LocalOnly:
-    """403 unless Host is a loopback name and any Origin is a loopback origin."""
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    @staticmethod
-    def _host(value: str) -> str:
-        # "127.0.0.1:8000" -> "127.0.0.1"; "[::1]:8000" -> "::1"
-        return urlsplit(f"//{value}").hostname or ""
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
-            host_ok = self._host(headers.get("host", "")) in LOCAL_HOSTS
-            origin = headers.get("origin")
-            origin_ok = origin is None or (urlsplit(origin).hostname or "") in LOCAL_HOSTS
-            if not (host_ok and origin_ok):
-                response = JSONResponse({"detail": "local requests only"}, status_code=403)
-                await response(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
 
 
 @dataclass
@@ -130,7 +107,7 @@ def create_app(services: Services) -> FastAPI:
             await asyncio.to_thread(close)
 
     app = FastAPI(title="research_agent", version="0.1", lifespan=lifespan)
-    app.add_middleware(LocalOnly)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
 
     def store() -> GraphStore:
         try:

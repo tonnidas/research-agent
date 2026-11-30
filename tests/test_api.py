@@ -91,13 +91,11 @@ def client(svc):
     return TestClient(create_app(svc), base_url=LOCAL)
 
 
-def test_rejects_non_local_host_and_foreign_origin(ws):
+def test_rejects_non_local_host(ws):
     app = create_app(services(ws))
-    assert TestClient(app, base_url="http://evil.example").get("/health").status_code == 403
-    c = TestClient(app, base_url=LOCAL)
-    assert c.get("/health").status_code == 200
-    assert c.get("/health", headers={"Origin": "https://evil.example"}).status_code == 403
-    assert c.get("/health", headers={"Origin": "http://localhost:8501"}).status_code == 200
+    assert TestClient(app, base_url="http://evil.example").get("/health").status_code == 400
+    assert TestClient(app, base_url=LOCAL).get("/health").status_code == 200
+    assert TestClient(app, base_url="http://localhost:8000").get("/health").status_code == 200
 
 
 def test_health_and_status(ws):
