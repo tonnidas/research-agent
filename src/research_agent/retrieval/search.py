@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+import boto3
+
 from ..config import Config
 from ..db import ChunkHit, GraphStore
 from ..models import Embedder, ModelError
@@ -17,7 +19,6 @@ class Reranker:
     def __init__(self, provider: str, model: str, region: str | None, profile: str | None):
         if provider != "bedrock":
             raise ModelError(f"unsupported reranker provider {provider!r}; only bedrock")
-        import boto3
 
         session = boto3.Session(profile_name=profile, region_name=region)
         self._client = session.client("bedrock-agent-runtime")

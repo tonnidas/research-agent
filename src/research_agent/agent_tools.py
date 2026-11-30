@@ -37,9 +37,11 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import BaseModel, Field
 
-from .answer import NOT_SUPPORTED, REFUSED_REPLY, AnswerResult, Citation
+from .answer import NOT_SUPPORTED, REFUSED_REPLY, AnswerResult, Citation, ask
 from .config import Config
 from .db import ChunkHit
+from .mcp_server import build_server
+from .models import chat_model, model_id
 
 # Tool calls the agent may make in one turn; after that it must answer.
 MAX_TOOL_CALLS = 6
@@ -436,8 +438,6 @@ async def open_agent(
 ):
     """An agent connected to the MCP server, run in this process (corpus lets tests pass
     fakes). research backs search_papers (see make_research)."""
-    from .mcp_server import build_server
-
     async with Client(build_server(config, corpus)) as client:
         agent = ToolAgent(llm, llm_id, client, research)
         await agent.start()
@@ -480,9 +480,6 @@ def new_thread() -> str:
 
 def make_research(config: Config, store, emb, search) -> Callable[[str], AnswerResult]:
     """search_papers: the agent_pipeline strategy (retrieval, then the answer step)."""
-    from .answer import ask
-    from .models import chat_model, model_id
-
     answer_llm = chat_model(config, "answer")
     agent_llm = chat_model(config, "agent")
 

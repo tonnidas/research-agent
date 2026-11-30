@@ -13,7 +13,7 @@ from neo4j.exceptions import AuthError, Neo4jError, ServiceUnavailable
 
 from .config import Config
 from .db import GraphStore, StoreError
-from .models import model_id
+from .models import chat_model, embedder, model_id
 
 # Native vector indexes arrived in Neo4j 5.11.
 MIN_NEO4J_VERSION = (5, 11)
@@ -196,8 +196,6 @@ def check_embedding_index(
 def check_models(config: Config) -> list[CheckResult]:
     """Build every role's model client (no model call): catches an unknown provider, a
     missing provider package, or a missing API key before any work starts."""
-    from .models import chat_model, embedder
-
     failed = []
     for role, ref in config.models.roles().items():
         try:

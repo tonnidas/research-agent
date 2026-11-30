@@ -24,13 +24,15 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .. import tools
+from ..agent_tools import SyncAgent, make_research
 from ..chat import ChatHistory
 from ..checks import run_checks
 from ..config import Config
 from ..db import GraphStore, StoreError
 from ..ingest.run import BuildError, paper_statuses
 from ..ingest.run import sync as run_sync
-from ..models import ModelError, chat_model, model_id
+from ..models import ModelError, chat_model, embedder, model_id
+from ..retrieval.search import Search
 from ..workspace import Workspace
 from .jobs import JobBusy, Jobs
 from .schemas import (
@@ -117,10 +119,6 @@ class Services:
     def get_agent(self):
         """agent_tools with the MCP server in this process."""
         if self.agent is None:
-            from ..agent_tools import SyncAgent, make_research
-            from ..models import embedder
-            from ..retrieval.search import Search
-
             research = make_research(
                 self.config,
                 self.get_store(),

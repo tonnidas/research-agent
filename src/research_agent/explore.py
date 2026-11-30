@@ -6,6 +6,8 @@ import difflib
 import html
 from dataclasses import dataclass, field
 
+from pyvis.network import Network
+
 from .db import GraphStore
 from .retrieval.graph import _norm
 
@@ -98,8 +100,6 @@ def neighborhood_from_dict(data: dict) -> Neighborhood:
 
 
 def to_html(nb: Neighborhood) -> str:
-    from pyvis.network import Network
-
     net = Network(height="800px", width="100%", directed=True, cdn_resources="in_line")
     for nid, n in nb.nodes.items():
         net.add_node(

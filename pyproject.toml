@@ -18,6 +18,10 @@ dependencies = [
     "httpx>=0.27",
     "pymupdf>=1.24",
     "langchain>=1.0",
+    # Imported at startup (all imports are at the top of each module): the Bedrock
+    # reranker and models, and the LightRAG baseline.
+    "langchain-aws>=1.0",
+    "lightrag-hku>=1.5.8",
     "langchain-core>=1.0",
     "langchain-ollama>=1.0",
     "langgraph>=1.0",
@@ -30,9 +34,6 @@ dependencies = [
 
 [project.optional-dependencies]
 # Other chat providers: install their LangChain package, e.g. pip install langchain-openai.
-bedrock = ["langchain-aws>=1.0"]
-# The LightRAG baseline (eval --strategies lightrag).
-lightrag = ["lightrag-hku>=1.5.8"]
 ui = ["streamlit>=1.40"]
 dev = [
     "pytest>=8",

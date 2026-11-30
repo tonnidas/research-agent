@@ -14,8 +14,11 @@ import asyncio
 import json
 import time
 
+import numpy as np
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from lightrag import LightRAG, QueryParam
+from lightrag.utils import EmbeddingFunc
 
 from ..db import ChunkHit, GraphStore
 from ..models import Embedder
@@ -35,9 +38,6 @@ class LightRAGIndex:
     """One LightRAG instance over data/lightrag/, behind plain function calls."""
 
     def __init__(self, ws: Workspace, llm: BaseChatModel, emb: Embedder):
-        from lightrag import LightRAG
-        from lightrag.utils import EmbeddingFunc
-
         self.ws, self.llm, self.emb = ws, llm, emb
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
         self._loop = asyncio.new_event_loop()
@@ -83,8 +83,6 @@ class LightRAGIndex:
         return reply.text
 
     async def _embed(self, texts: list[str], context: str = "document"):
-        import numpy as np
-
         if context == "query":  # nomic-embed-text needs its query prefix
             vectors = [await asyncio.to_thread(self.emb.embed_query, t) for t in texts]
         else:
@@ -116,8 +114,6 @@ class LightRAGIndex:
 
     def retrieve(self, store: GraphStore, question: str, top_k: int) -> tuple[list[ChunkHit], dict]:
         """The top_k passages LightRAG retrieves, as our chunks, plus a trace."""
-        from lightrag import QueryParam
-
         before = dict(self.usage)
         param = QueryParam(mode=QUERY_MODE, chunk_top_k=top_k, enable_rerank=False)
         result = self._run(self.rag.aquery_data(question, param=param))

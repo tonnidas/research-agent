@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import typer
+import uvicorn
 from dotenv import load_dotenv
 from rich.console import Console
+from rich.console import Console as RichConsole
 from rich.markup import escape
 from rich.table import Table
 
+from .api.app import Services, create_app
 from .checks import check_config, check_data, run_checks
 from .config import ConfigError, load_config
 from .db import GraphStore, StoreError
@@ -26,8 +37,11 @@ from .ingest.run import (
 from .ingest.run import (
     sync as run_sync,
 )
+from .mcp_server import build_server
 from .models import ModelError, chat_model, embedder
+from .retrieval.lightrag import LightRAGIndex, index_dir
 from .retrieval.search import Search
+from .ui.client import API_ENV
 from .workspace import REPO_ROOT, Workspace, current_workspace
 
 app = typer.Typer(
@@ -109,12 +123,10 @@ def init(
 
 def _build_lightrag(ws: Workspace, config) -> None:
     """Index every chunk LightRAG does not have yet into data/lightrag/. Resumable."""
-    from .retrieval.lightrag import LightRAGIndex, index_dir
-
     try:
         index = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
-    except (ImportError, ModelError) as e:
-        console.print(f"[red]LightRAG: {e}[/red] Install it with: pip install -e '.[lightrag]'")
+    except ModelError as e:
+        console.print(f"[red]LightRAG: {e}[/red]")
         raise typer.Exit(code=1) from e
     try:
         console.print(f"LightRAG: indexing {len(index.chunks())} chunks into {index_dir(ws)}...")
@@ -286,8 +298,6 @@ def eval_cmd(
     lightrag = None
     try:
         if "lightrag" in chosen:
-            from .retrieval.lightrag import LightRAGIndex
-
             lightrag = LightRAGIndex(ws, chat_model(config, "extractor"), embedder(config))
             if not lightrag.is_built():
                 console.print(
@@ -382,12 +392,6 @@ def eval_cmd(
 @app.command()
 def mcp() -> None:
     """Run the MCP server over stdio, for MCP clients such as Kiro or Claude Desktop."""
-    import sys
-
-    from rich.console import Console as RichConsole
-
-    from .mcp_server import build_server
-
     # stdout carries the MCP protocol; anything else printed there breaks the client.
     err = RichConsole(stderr=True)
     ws = current_workspace()
@@ -402,14 +406,6 @@ def mcp() -> None:
 def serve() -> None:
     """Start the API and the Streamlit app on 127.0.0.1. Both log to this terminal, each
     line tagged api or ui; Ctrl-C stops both."""
-    import os
-    import signal
-    import subprocess
-    import sys
-    import threading
-
-    from .ui.client import API_ENV
-
     ws = current_workspace()
     config = _load_workspace_config(ws)
     _preflight(ws, config)
@@ -457,8 +453,6 @@ def serve() -> None:
 
 
 def _check_port_free(port: int) -> None:
-    import socket
-
     with socket.socket() as probe:
         if probe.connect_ex((API_HOST, port)) == 0:
             console.print(f"[red]Port {port} is in use.[/red] Stop the process using it.")
@@ -467,8 +461,6 @@ def _check_port_free(port: int) -> None:
 
 def _log_to_terminal() -> None:
     """The API's logs on this terminal, each line prefixed with its thread name (api)."""
-    import logging
-
     handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("[%(threadName)s] %(levelname)s %(message)s"))
     for name in ("uvicorn", "uvicorn.access"):
@@ -482,13 +474,6 @@ def _start_api(ws: Workspace, config):
     """The API on 127.0.0.1:API_PORT in a thread named api. Returns (server, thread).
 
     Loopback only, with no option to widen it: the API has no login."""
-    import threading
-    import time
-
-    import uvicorn
-
-    from .api.app import Services, create_app
-
     # log_config=None keeps the handler from _log_to_terminal.
     server = uvicorn.Server(
         uvicorn.Config(

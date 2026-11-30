@@ -90,7 +90,6 @@ def test_init_builds_and_status_reports(ready, monkeypatch, sample_pdf):
 
 def test_init_lightrag_indexes_after_the_build(ready, monkeypatch, sample_pdf):
     import research_agent.ingest.run as run_module
-    import research_agent.retrieval.lightrag as lightrag_module
 
     store = FakeStore()
     monkeypatch.setattr(run_module.GraphStore, "connect", classmethod(lambda cls, c: store))
@@ -115,7 +114,7 @@ def test_init_lightrag_indexes_after_the_build(ready, monkeypatch, sample_pdf):
         def close(self):
             events.append("close")
 
-    monkeypatch.setattr(lightrag_module, "LightRAGIndex", FakeIndex)
+    monkeypatch.setattr(cli, "LightRAGIndex", FakeIndex)
     (ready / "data" / "corpus").mkdir()
     sample_pdf.rename(ready / "data" / "corpus" / sample_pdf.name)
     assert runner.invoke(app, ["init"]).exit_code == 0

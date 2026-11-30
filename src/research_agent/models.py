@@ -3,6 +3,8 @@ provider, a model, and params for the provider's model class."""
 
 from __future__ import annotations
 
+from langchain.chat_models import init_chat_model
+from langchain.embeddings import init_embeddings
 from langchain_core.language_models import BaseChatModel
 
 from .config import Config, ModelRef
@@ -26,8 +28,6 @@ def model_id(ref: ModelRef) -> str:
 
 def chat_model(config: Config, role: str) -> BaseChatModel:
     """The role's chat model, from any LangChain provider (init_chat_model)."""
-    from langchain.chat_models import init_chat_model
-
     ref: ModelRef = getattr(config.models, role)
     try:
         return init_chat_model(ref.model, model_provider=ref.provider, **ref.params)
@@ -61,8 +61,6 @@ class Embedder:
 
 
 def embedder(config: Config) -> Embedder:
-    from langchain.embeddings import init_embeddings
-
     ref = config.models.embeddings
     try:
         client = init_embeddings(ref.model, provider=ref.provider, **ref.params)
