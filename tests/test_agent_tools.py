@@ -34,10 +34,13 @@ def tool_call(name, i=1, **args):
 def make_agent():
     opened = []
 
-    def make(*replies, research=None):
+    def unexpected(question):
+        raise AssertionError(f"search_papers was not expected: {question}")
+
+    def make(*replies, research=unexpected):
         llm = ScriptedChat(*replies)
         corpus = tools.Corpus(Store(), Emb(), Search())
-        agent = SyncAgent(llm, "fake/llm", corpus, research=research)
+        agent = SyncAgent(llm, "fake/llm", corpus, research)
         opened.append(agent)
         return agent, llm
 

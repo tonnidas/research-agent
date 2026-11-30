@@ -56,17 +56,16 @@ class Services:
     corpus: tools.Corpus | None = None
     # The chat agent (agent_tools.SyncAgent): anything with ask(message, history).
     agent: object | None = None
-    # The shared chat history; None means data/chat.json.
-    history: ChatHistory | None = None
     checks: Callable[[Config], list] = run_checks
     ingest: Callable[..., object] = run_ingest
     jobs: Jobs = field(default_factory=Jobs)
+    history: ChatHistory = field(init=False)
     # The agent runs on its own event loop, one turn at a time.
     agent_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self) -> None:
-        if self.history is None:
-            self.history = ChatHistory(self.ws.chat_path)
+        # The chat history all clients share, data/chat.json.
+        self.history = ChatHistory(self.ws.chat_path)
 
     def get_corpus(self) -> tools.Corpus:
         if self.corpus is None:
@@ -81,7 +80,7 @@ class Services:
                 chat_model(self.config, "agent"),
                 model_id(self.config.models.agent),
                 corpus,
-                research=make_research(self.config, corpus),
+                make_research(self.config, corpus),
             )
         return self.agent
 

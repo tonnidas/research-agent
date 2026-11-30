@@ -127,15 +127,14 @@ def _collect_passages(value, found: dict) -> None:
 class ToolAgent:
     """One compiled agent graph over an open MCP client. It keeps nothing between turns.
 
-    research answers one standalone question (adaptive retrieval plus the answer
-    step); without it, search_papers returns an error to the model."""
+    research answers one standalone question (adaptive retrieval plus the answer step)."""
 
     def __init__(
         self,
         llm: BaseChatModel,
         llm_id: str,
         client: Client,
-        research: Callable[[str], AnswerResult] | None = None,
+        research: Callable[[str], AnswerResult],
     ):
         self.llm = llm
         self.llm_id = llm_id
@@ -227,9 +226,9 @@ class ToolAgent:
                 t0 = time.perf_counter()
                 record = {"name": call["name"], "args": call["args"]}
                 if call["name"] == SEARCH_PAPERS:
-                    if answered or self.research is None:
-                        record["error"] = "skipped" if answered else "search_papers is off"
-                        content = f"Error: {record['error']}"
+                    if answered:
+                        record["error"] = "skipped"
+                        content = "Error: skipped"
                     else:
                         try:
                             question = str(call["args"].get("question", "")).strip()
@@ -437,8 +436,7 @@ class SyncAgent:
         llm: BaseChatModel,
         llm_id: str,
         corpus: tools.Corpus,
-        *,
-        research: Callable[[str], AnswerResult] | None = None,
+        research: Callable[[str], AnswerResult],
     ):
         self._loop = asyncio.new_event_loop()
         self._client = Client(build_server(corpus))
