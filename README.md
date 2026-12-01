@@ -33,7 +33,7 @@ research_agent/
 ├── tests/
 └── data/                  # everything local (not in git)
     ├── corpus/            # your PDFs
-    ├── cache/             # parsed text, chunks, metadata, extractions
+    ├── cache/             # parsed text, chunks, metadata, extractions, the FastEmbed reranker model
     ├── neo4j/             # database files
     ├── eval/              # questions, gold edges, runs
     ├── manifest.json      # build state per PDF
@@ -88,7 +88,7 @@ There is no separate check command: every command except `status` runs the [pref
   - `extractor`: extracts entities and relationships during ingest, and confirms entity merges.
   - `judge`: scores answers in eval; best a different model from `answer`.
   - `embeddings`: any provider `init_embeddings` supports; changing it means re-embedding with `ingest --rebuild`.
-  - `reranker` (optional): reorders the fused candidates before the `top_k` cut. `bedrock` (Cohere Rerank, with `params: {region_name: ...}`) or `fastembed` (a local ONNX cross-encoder, for example `BAAI/bge-reranker-v2-m3-int8`; preflight only checks the name, and the model, 0.57 GB for that one, downloads on the first rerank). LangChain has no common reranker factory, so these two are the only providers. Without it, passages keep the RRF order.
+  - `reranker` (optional): reorders the fused candidates before the `top_k` cut. `bedrock` (Cohere Rerank, with `params: {region_name: ...}`) or `fastembed` (a local ONNX cross-encoder, for example `BAAI/bge-reranker-v2-m3-int8`; preflight only checks the name, and the model, 0.57 GB for that one, downloads into `data/cache/fastembed/` on the first rerank). LangChain has no common reranker factory, so these two are the only providers. Without it, passages keep the RRF order.
 - **Retrieval:** `top_k` (passages sent to the answer model) and `candidates` (passages each search gathers before fusion, reranking, and the `top_k` cut; the same with or without a reranker).
 - **Build:** `chunking` (passage size and overlap), `extraction` (on or off, and which section kinds), `resolution` (on or off, similarity threshold, LLM confirmation), and `metadata` (OpenAlex on or off).
 - **Neo4j:** `uri`. The user (`neo4j`), the password variable (`NEO4J_PASSWORD` in `.env`), and the database (`neo4j`) are fixed by `docker-compose.yml`.

@@ -10,6 +10,10 @@ from langchain_aws import BedrockRerank
 from langchain_core.language_models import BaseChatModel
 
 from .config import Config, ModelRef
+from .workspace import DATA_DIR, REPO_ROOT
+
+# FastEmbed's default is the OS temp folder, which macOS clears; keep models with the data.
+FASTEMBED_CACHE = REPO_ROOT / DATA_DIR / "cache" / "fastembed"
 
 # Embedding models trained with task prefixes. Documents and queries get different
 # prefixes; without them retrieval quality drops noticeably.
@@ -91,7 +95,7 @@ class Reranker:
                 raise ModelError(
                     f"unknown FastEmbed reranker {model!r}; one of {sorted(supported)}"
                 )
-            self._fastembed_args = (model, params)
+            self._fastembed_args = (model, {"cache_dir": str(FASTEMBED_CACHE), **params})
             self._local = None
         else:
             raise ModelError(
