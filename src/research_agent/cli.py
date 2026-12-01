@@ -65,8 +65,7 @@ def ingest(
         False, "--rebuild", help="Drop the build cache and rebuild every paper."
     ),
 ) -> None:
-    """Bring the graph and index in line with data/corpus/: build new and changed PDFs,
-    remove deleted ones. Unchanged work is skipped."""
+    """Build new and changed PDFs in data/corpus/, remove deleted ones, and skip unchanged work."""
     ws = current_workspace()
     config = _load_workspace_config(ws)
     _preflight(ws, config, allow=("Embedding index",) if rebuild else ())
@@ -274,8 +273,7 @@ def mcp() -> None:
 
 @app.command()
 def serve() -> None:
-    """Start the API and the Streamlit app on 127.0.0.1. Both log to this terminal, each
-    line tagged api or ui; Ctrl-C stops both."""
+    """Start the API and the Streamlit app on 127.0.0.1, with both logs in this terminal."""
     ws = current_workspace()
     config = _load_workspace_config(ws)
     _preflight(ws, config)
