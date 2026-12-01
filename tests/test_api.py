@@ -2,10 +2,10 @@ import json
 
 import pytest
 from botocore.exceptions import ClientError
+from conftest import make_config
 from fastapi.testclient import TestClient
 
 from research_agent.api_server import Services, create_app
-from research_agent.core.config import Config
 from research_agent.core.db import ChunkHit
 from research_agent.core.workspace import Workspace
 from research_agent.retrieval.answer import AnswerResult, Citation
@@ -78,7 +78,7 @@ def services(ws, **kw):
         agent=Agent(),
     )
     defaults.update(kw)
-    return Services(ws, Config(), **defaults)
+    return Services(ws, make_config(), **defaults)
 
 
 def client(svc):

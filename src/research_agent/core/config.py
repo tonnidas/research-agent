@@ -24,21 +24,13 @@ class ModelRef(_Strict):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-def _llm(model: str = "gemma4:12b-mlx", num_predict: int | None = None) -> ModelRef:
-    params: dict[str, Any] = {"temperature": 0, "reasoning": False}
-    if num_predict:
-        params["num_predict"] = num_predict
-    return ModelRef(provider="ollama", model=model, params=params)
-
-
 class Models(_Strict):
-    answer: ModelRef = Field(default_factory=_llm)
-    agent: ModelRef = Field(default_factory=_llm)
-    extractor: ModelRef = Field(default_factory=lambda: _llm(num_predict=2048))
-    judge: ModelRef = Field(default_factory=_llm)
-    embeddings: ModelRef = Field(
-        default_factory=lambda: ModelRef(provider="ollama", model="nomic-embed-text")
-    )
+    # Every role is required: config.yaml must name each model; there are no defaults.
+    answer: ModelRef
+    agent: ModelRef
+    extractor: ModelRef
+    judge: ModelRef
+    embeddings: ModelRef
     # Optional. bedrock (Cohere Rerank, params: region_name) or fastembed (a local
     # cross-encoder). Reorders the fused candidates before the top_k cut; without it
     # the RRF order is kept. LangChain has no common reranker factory.
@@ -122,7 +114,7 @@ class Retrieval(_Strict):
 
 class Config(_Strict):
     neo4j: Neo4jSettings = Field(default_factory=Neo4jSettings)
-    models: Models = Field(default_factory=Models)
+    models: Models
     chunking: Chunking = Field(default_factory=Chunking)
     retrieval: Retrieval = Field(default_factory=Retrieval)
     metadata: Metadata = Field(default_factory=Metadata)
@@ -134,10 +126,10 @@ class ConfigError(Exception):
     pass
 
 
-def load_config(path: Path | None) -> Config:
-    """Load config.yaml, or return defaults when path is None or missing."""
-    if path is None or not path.exists():
-        return Config()
+def load_config(path: Path) -> Config:
+    """Load config.yaml. It must exist and name every model role."""
+    if not path.exists():
+        raise ConfigError(f"{path.name} not found. Restore it with `git checkout {path.name}`.")
     try:
         data = yaml.safe_load(path.read_text()) or {}
     except yaml.YAMLError as e:

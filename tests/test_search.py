@@ -1,6 +1,7 @@
 import pytest
+from conftest import make_config
 
-from research_agent.core.config import Config, ModelRef
+from research_agent.core.config import ModelRef
 from research_agent.core.db import ChunkHit
 from research_agent.core.models import ModelError
 from research_agent.retrieval import search
@@ -65,7 +66,7 @@ def test_rank_with_reranker_reorders_and_sets_scores():
 
 
 def test_reranker_from_config(monkeypatch):
-    config = Config()
+    config = make_config()
     assert Search.from_config(config).reranker is None
     config.models.reranker = ModelRef(
         provider="bedrock", model="cohere.rerank-v3-5:0", params={"region_name": "us-west-2"}

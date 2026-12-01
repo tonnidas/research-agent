@@ -1,5 +1,5 @@
 import pytest
-from conftest import FakeEmbedder, FakeExtractor, FakeOpenAlex, FakeStore
+from conftest import MODELS_YAML, FakeEmbedder, FakeExtractor, FakeOpenAlex, FakeStore
 from typer.testing import CliRunner
 
 import research_agent.cli as cli
@@ -26,12 +26,12 @@ def project(tmp_path, monkeypatch):
 def ready(tmp_path):
     """A project with data/ and a config.yaml, as after a clone plus mkdir -p data."""
     (tmp_path / "data").mkdir()
-    (tmp_path / "config.yaml").write_text("chunking: {target_tokens: 300}\n")
+    (tmp_path / "config.yaml").write_text(MODELS_YAML + "chunking: {target_tokens: 300}\n")
     return tmp_path
 
 
 def test_missing_data_dir_fails_the_checks(tmp_path):
-    (tmp_path / "config.yaml").write_text("")
+    (tmp_path / "config.yaml").write_text(MODELS_YAML)
     result = runner.invoke(app, ["ingest"])
     assert result.exit_code == 1
     assert "data/ not found" in result.output
@@ -53,7 +53,7 @@ def test_ingest_on_an_empty_corpus_creates_subfolders_only(ready):
     assert "0 file(s) in data/corpus/" in result.output
     for sub in ("corpus", "cache/parsed", "cache/chunks", "eval/runs"):
         assert (ready / "data" / sub).is_dir()
-    assert (ready / "config.yaml").read_text() == "chunking: {target_tokens: 300}\n"
+    assert (ready / "config.yaml").read_text() == MODELS_YAML + "chunking: {target_tokens: 300}\n"
 
 
 def test_commands_stop_when_a_check_fails(ready, monkeypatch):

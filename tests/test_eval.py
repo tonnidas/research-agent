@@ -1,10 +1,10 @@
 import json
 
 import pytest
-from conftest import FakeLLM, FakeMessage
+from conftest import FakeLLM, FakeMessage, make_config
 from test_answer import loaded_store
 
-from research_agent.core.config import Config, ModelRef
+from research_agent.core.config import ModelRef
 from research_agent.core.workspace import Workspace, write_json_atomic
 from research_agent.eval.dataset import DatasetError, Question, load_questions, resolve_gold
 from research_agent.eval.judge import _Verdict, judge_answer, split_sentences
@@ -155,7 +155,7 @@ def test_run_eval_end_to_end(tmp_path, fake_store, fake_embedder):
     )
     answer_llm = FakeLLM("GRACE is evaluated on Cora [1].")
     judge = FakeJudge(verdict(1.0, [{"index": 0, "supported": True, "supporting_citations": [1]}]))
-    config = Config()
+    config = make_config()
     run = run_eval(
         ws,
         config,
@@ -224,7 +224,7 @@ def test_unknown_strategy_rejected(tmp_path):
     with pytest.raises(ValueError, match="unknown strategies"):
         run_eval(
             ws,
-            Config(),
+            make_config(),
             strategies=["bogus"],
             questions_path=tmp_path / "q.jsonl",
             sample=None,

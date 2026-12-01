@@ -1,10 +1,10 @@
 import json
 
 import pytest
-from conftest import FakeEmbedder, FakeOpenAlex, FakeStore, make_pdf, paper_pages
+from conftest import FakeEmbedder, FakeOpenAlex, FakeStore, make_config, make_pdf, paper_pages
 
 import research_agent.ingest.run as run_module
-from research_agent.core.config import Config, ModelRef
+from research_agent.core.config import ModelRef
 from research_agent.core.db import EmbeddingMeta, StoreError
 from research_agent.core.workspace import Workspace
 from research_agent.ingest.manifest import Manifest, cache_name
@@ -37,7 +37,7 @@ def run(monkeypatch, fake_store, fake_embedder, fake_openalex, fake_extractor):
         monkeypatch.setattr(run_module, "embedder", lambda c: emb)
         monkeypatch.setattr(run_module, "OpenAlexClient", lambda mailto=None: oa)
         monkeypatch.setattr(run_module, "chat_model", lambda c, role: fake_extractor)
-        return ingest(ws, config or Config(), **kwargs)
+        return ingest(ws, config or make_config(), **kwargs)
 
     return _run
 
@@ -54,12 +54,12 @@ def test_first_build_then_skip(ws, run, fake_store):
     again = run(ws)
     assert again.ran == NONE
     assert again.skipped == ALL
-    assert all(s.state == "built" for s in paper_statuses(ws, Config()))
+    assert all(s.state == "built" for s in paper_statuses(ws, make_config()))
 
 
 def test_chunk_config_change_reruns_chunk_and_embed(ws, run):
     run(ws)
-    config = Config()
+    config = make_config()
     config.chunking.target_tokens = 120
     assert run(ws, config).ran == {"parse": 0, "chunk": 2, "embed": 2, "metadata": 0, "extract": 2}
 
@@ -105,7 +105,7 @@ def test_unreachable_store_stops_build(ws, monkeypatch):
     monkeypatch.setattr(run_module, "embedder", lambda c: FakeEmbedder())
     monkeypatch.setattr(run_module, "OpenAlexClient", lambda mailto=None: FakeOpenAlex())
     with pytest.raises(BuildError, match="cannot connect"):
-        ingest(ws, Config())
+        ingest(ws, make_config())
     # Parse and chunk for the first file were saved before the stop.
     manifest = Manifest.load(ws.manifest_path)
     assert sorted(manifest.papers["corpus/2006.04131.pdf"]["stages"]) == ["chunk", "parse"]
@@ -116,7 +116,7 @@ def test_bad_pdf_is_recorded_and_others_continue(ws, run):
     report = run(ws)
     assert report.ran["embed"] == 2
     assert [key for key, _ in report.failed] == ["corpus/broken.pdf"]
-    states = {s.key: s.state for s in paper_statuses(ws, Config())}
+    states = {s.key: s.state for s in paper_statuses(ws, make_config())}
     assert states["corpus/broken.pdf"] == "failed"
 
 
@@ -128,7 +128,7 @@ def test_rebuild_reruns_every_stage(ws, run):
 def test_removed_file_shows_missing(ws, run):
     run(ws)
     (ws.corpus_dir / "2006.04131.pdf").unlink()
-    states = {s.key: s.state for s in paper_statuses(ws, Config())}
+    states = {s.key: s.state for s in paper_statuses(ws, make_config())}
     assert states["corpus/2006.04131.pdf"] == "missing"
 
 
@@ -181,11 +181,11 @@ def test_metadata_not_found_is_recorded(ws, run, fake_store):
     run(ws, openalex=FakeOpenAlex(not_found={"2006.04131"}))
     assert fake_store.paper_metadata_status("2006.04131") == "not_found"
     assert fake_store.paper_metadata_status("2010.13902") == "found"
-    assert all(s.state == "built" for s in paper_statuses(ws, Config()))
+    assert all(s.state == "built" for s in paper_statuses(ws, make_config()))
 
 
 def test_metadata_disabled(ws, run, fake_openalex):
-    config = Config()
+    config = make_config()
     config.metadata.enabled = False
     report = run(ws, config)
     assert report.ran["metadata"] == 0 and report.skipped["metadata"] == 2
@@ -233,7 +233,7 @@ def test_model_change_keeps_existing_extraction(ws, run, fake_store, fake_extrac
     run(ws)
     calls = fake_extractor.calls
     assert set(fake_store.extracted_by.values()) == {"ollama/gemma4:12b-mlx"}
-    config = Config()
+    config = make_config()
     config.models.extractor = ModelRef(provider="bedrock_converse", model="other.model")
     report = run(ws, config)
     assert fake_extractor.calls == calls
@@ -251,7 +251,7 @@ def test_extraction_resumes_mid_paper(ws, run, fake_extractor):
         1
         for f in ws.chunks_dir.glob("*.json")
         for c in json.loads(f.read_text())
-        if c["section_kind"] in Config().extraction.section_kinds
+        if c["section_kind"] in make_config().extraction.section_kinds
     )
     report = run(ws)
     assert not report.failed
@@ -260,7 +260,7 @@ def test_extraction_resumes_mid_paper(ws, run, fake_extractor):
 
 
 def test_extraction_disabled(ws, run, fake_extractor):
-    config = Config()
+    config = make_config()
     config.extraction.enabled = False
     report = run(ws, config)
     assert report.ran["extract"] == 0 and fake_extractor.calls == 0
@@ -276,7 +276,7 @@ def test_resolution_merges_variants_and_rewrites_only_changed_papers(ws, run, fa
 
 
 def test_resolution_disabled_keeps_every_name(ws, run):
-    config = Config()
+    config = make_config()
     config.resolution.enabled = False
     report = run(ws, config)
     assert report.resolution["mentions"] == report.resolution["entities"]

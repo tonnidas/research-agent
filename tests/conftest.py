@@ -3,8 +3,37 @@ from pathlib import Path
 import pymupdf
 import pytest
 
+from research_agent.core.config import Config, ModelRef, Models
 from research_agent.ingest.extract import _Extraction
 from research_agent.ingest.resolve import _Decision
+
+
+def _local(model: str, **params) -> ModelRef:
+    return ModelRef(
+        provider="ollama", model=model, params={"temperature": 0, "reasoning": False, **params}
+    )
+
+
+def make_config(**sections) -> Config:
+    """A Config with local test models; config.yaml has no defaults for models."""
+    models = Models(
+        answer=_local("gemma4:12b-mlx"),
+        agent=_local("gemma4:12b-mlx"),
+        extractor=_local("gemma4:12b-mlx", num_predict=2048),
+        judge=_local("gemma4:12b-mlx"),
+        embeddings=ModelRef(provider="ollama", model="nomic-embed-text"),
+    )
+    return Config(models=models, **sections)
+
+
+# The same models as YAML, for tests that write a config.yaml.
+MODELS_YAML = """models:
+  answer: {provider: ollama, model: gemma4:12b-mlx}
+  agent: {provider: ollama, model: gemma4:12b-mlx}
+  extractor: {provider: ollama, model: gemma4:12b-mlx}
+  judge: {provider: ollama, model: gemma4:12b-mlx}
+  embeddings: {provider: ollama, model: nomic-embed-text}
+"""
 
 LOREM = (
     "Graph contrastive learning maximizes agreement between two augmented views of a graph. "

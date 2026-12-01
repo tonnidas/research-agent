@@ -45,13 +45,7 @@ def check_data(data_dir: Path) -> CheckResult:
 
 
 def check_config(path: Path, config: Config) -> CheckResult:
-    """config.yaml must exist: without it the built-in defaults run silently."""
-    if not path.exists():
-        return _fail(
-            "Config",
-            f"{path.name} not found",
-            f"Restore it with `git checkout {path.name}`.",
-        )
+    """Which providers config.yaml uses. load_config already failed if the file is missing."""
     providers = sorted({ref.provider for ref in config.models.roles().values()})
     return _ok("Config", f"{path.name} ({', '.join(providers)})")
 

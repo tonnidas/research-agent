@@ -1,14 +1,14 @@
 import pytest
+from conftest import MODELS_YAML, make_config
 
-from research_agent.core.config import Config, ConfigError, ModelRef, load_config
+from research_agent.core.config import ConfigError, ModelRef, load_config
 from research_agent.core.models import ModelError, chat_model
 from research_agent.core.workspace import REPO_ROOT, Workspace
 
 
-def test_missing_file_returns_defaults(tmp_path):
-    config = load_config(tmp_path / "nope.yaml")
-    assert config == Config()
-    assert config.models.embeddings.model == "nomic-embed-text"
+def test_missing_file_is_an_error(tmp_path):
+    with pytest.raises(ConfigError, match="nope.yaml not found.*git checkout"):
+        load_config(tmp_path / "nope.yaml")
 
 
 def test_committed_config_is_valid():
@@ -16,12 +16,15 @@ def test_committed_config_is_valid():
     assert config.models.embeddings.provider == "ollama"
 
 
-def test_partial_config_keeps_other_defaults(tmp_path):
+def test_models_have_no_defaults_but_other_sections_do(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text("models:\n  judge: {provider: anthropic, model: some-model}\n")
+    with pytest.raises(ConfigError, match="answer"):
+        load_config(path)
+    path.write_text(MODELS_YAML)
     config = load_config(path)
-    assert config.models.judge.provider == "anthropic"
-    assert config.models.answer.model == "gemma4:12b-mlx"
+    assert config.models.answer.model == "gemma4:12b-mlx" and config.models.reranker is None
+    assert config.chunking.target_tokens == 400
 
 
 @pytest.mark.parametrize(
@@ -53,7 +56,7 @@ def test_subdirs_need_data_and_no_config_is_written(tmp_path):
 
 
 def test_chat_model_passes_params_to_the_provider():
-    config = Config()
+    config = make_config()
     config.models.answer = ModelRef(
         provider="bedrock_converse",
         model="some.model-v1:0",
