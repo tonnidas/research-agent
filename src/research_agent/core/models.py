@@ -80,13 +80,11 @@ class Reranker:
         self.provider = provider
         self.id = f"{provider}/{model}"
         if provider == "bedrock":
-            # The model ARN needs the region; read it from the client, which also falls back
-            # to AWS_REGION and ~/.aws/config.
-            self._bedrock = BedrockRerank(model_arn="", region_name=params.get("region_name"))
-            region = self._bedrock.client.meta.region_name
+            region = params.get("region_name")
             if not region:
                 raise ModelError("the Bedrock reranker needs a region: set params.region_name")
-            self._bedrock.model_arn = f"arn:aws:bedrock:{region}::foundation-model/{model}"
+            arn = f"arn:aws:bedrock:{region}::foundation-model/{model}"
+            self._bedrock = BedrockRerank(model_arn=arn, region_name=region)
         elif provider == "fastembed":
             supported = {m["model"] for m in TextCrossEncoder.list_supported_models()}
             if model not in supported:
