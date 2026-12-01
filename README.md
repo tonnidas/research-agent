@@ -1,13 +1,13 @@
-# research_agent
+# Research Agent
 
 A GraphRAG research assistant for a corpus of research papers. It builds a knowledge graph and a vector index from the PDFs, then answers questions that span many papers. Every answer cites the passages it used, or says the papers do not support an answer.
 
 ## How It Works
 
 ```text
-data/corpus/*.pdf --> parse --> chunk --> embed --> extract --> resolve --> Neo4j
-                                                                            |
-message --> chat agent --search_papers--> adaptive retrieval <--------------+
+data/corpus/*.pdf --> parse --> chunk --> embed --> metadata --> extract --> resolve --> Neo4j
+                                                                                         |
+message --> chat agent --search_papers--> adaptive retrieval <---------------------------+
                                           (vector + keyword + graph, rerank)
                                       --> answer with citations, or a refusal
 ```
@@ -67,7 +67,7 @@ research_agent/
 
    Run `chmod 600 .env` so only you can read it.
 
-4. Review `config.yaml`. Each model role names a LangChain provider (`bedrock_converse`, `ollama`, `openai`, `anthropic`, `groq`, `google_genai`, ...), a model, and `params` for that provider. Install the provider's package (`pip install langchain-<provider>`). `config.yaml` runs fully local: `gemma4:12b-mlx` in Ollama answers, runs the agent, and extracts; `qwen3:8b` in Ollama judges; `nomic-embed-text` in Ollama embeds; and `BAAI/bge-reranker-v2-m3-int8` reranks through FastEmbed. To use Amazon Bedrock instead, set the chat roles to `provider: bedrock_converse` (for example `us.anthropic.claude-sonnet-5-5` with `params: {region_name: us-west-2, max_tokens: 1024}`) and the reranker to `provider: bedrock`, `model: cohere.rerank-v3-5:0`, `params: {region_name: us-west-2}`; this needs AWS credentials. Every setting is listed in [Configuration](#configuration).
+4. Review `config.yaml` and install the package for any provider it uses (`pip install langchain-<provider>`). Every setting is in [Configuration](#configuration).
 
 5. Create the data folder (`data/` is not in git) and start Neo4j 5.26 Community (container `research-agent-neo4j`, published on `127.0.0.1` only: 7474 console, 7687 Bolt; data in `data/neo4j/`):
 
@@ -222,7 +222,7 @@ Each command has its own section below, step by step. Paths are relative to the 
 
 ## MCP
 
-1. The user adds the server to an MCP client's config, for example `~/.kiro/settings/mcp.json` (Kiro) or Claude Desktop's config:
+1. The user adds the server to an MCP client. For Claude Code, in `.mcp.json` in the project root:
 
    ```json
    {
@@ -233,6 +233,14 @@ Each command has its own section below, step by step. Paths are relative to the 
        }
      }
    }
+   ```
+
+   For OpenAI Codex, in `~/.codex/config.toml`:
+
+   ```toml
+   [mcp_servers.research_agent]
+   command = "/path/to/miniconda3/envs/research_agent/bin/python"
+   args = ["/path/to/research_agent/research_agent.py", "mcp"]
    ```
 
 2. The client starts `research_agent.py mcp` as a subprocess over stdio (no network port) and lists its tools.

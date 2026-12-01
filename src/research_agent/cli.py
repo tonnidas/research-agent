@@ -260,7 +260,7 @@ def eval_cmd(
 
 @app.command()
 def mcp() -> None:
-    """Run the MCP server over stdio, for MCP clients such as Kiro or Claude Desktop."""
+    """Run the MCP server over stdio, for MCP clients such as Claude Code or OpenAI Codex."""
     # stdout carries the MCP protocol; anything else printed there breaks the client.
     err = RichConsole(stderr=True)
     ws = current_workspace()
